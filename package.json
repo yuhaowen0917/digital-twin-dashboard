@@ -9,8 +9,9 @@
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
-    "format": "prettier --write src vite.config.ts index.html",
-    "check": "prettier --check src vite.config.ts index.html && vue-tsc --noEmit"
+    "models": "node --experimental-strip-types tools/export.mjs",
+    "format": "prettier --write src tools vite.config.ts index.html",
+    "check": "prettier --check src tools vite.config.ts index.html && vue-tsc --noEmit"
   },
   "dependencies": {
     "echarts": "^6.0.0",

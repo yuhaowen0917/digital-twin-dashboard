@@ -1,0 +1,215 @@
+// 离线打包：同一套几何用于可编辑的单机文件和大屏专用的实例化车间。
+import { mkdir, writeFile } from 'node:fs/promises'
+import * as T from 'three'
+import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js'
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
+import {
+  arm,
+  vehicleBody,
+  box,
+  cnc,
+  cyl,
+  humanoid,
+  black,
+  dark,
+  white,
+  orange,
+  steel,
+  yellow,
+  cyan,
+  sleeve,
+} from '../src/models.ts'
+import { machines, lines, arms, packers, rowZ, roadPoint, processes } from '../src/factory/layout.ts'
+
+// GLTFExporter 的二进制模式只用到 FileReader 的 Blob 读取接口。
+globalThis.FileReader ??= class {
+  readAsArrayBuffer(blob) {
+    blob.arrayBuffer().then((buffer) => {
+      this.result = buffer
+      this.onloadend()
+    })
+  }
+}
+const destination = new URL('../public/models/', import.meta.url)
+await mkdir(destination, { recursive: true })
+async function save(name, root, animations = []) {
+  root.traverse((node) => {
+    if (node.isMesh) node.geometry.normalizeNormals()
+  })
+  const bytes = await new GLTFExporter().parseAsync(root, { binary: true, animations })
+  await writeFile(new URL(name + '.glb', destination), new Uint8Array(bytes))
+  console.log(name, Math.round(bytes.byteLength / 1024), 'KiB')
+}
+
+// 从关节局部变换采样，保留父子层级，静止节点无需动画轨道。
+function motion(root, seconds, pose) {
+  const nodes = []
+  root.traverse((node) => {
+    node.name = 'part_' + nodes.length
+    nodes.push(node)
+  })
+  const frames = Array.from({ length: seconds * 12 + 1 }, (_, i) => i / 12)
+  const samples = nodes.map(() => ({ position: [], quaternion: [], scale: [] }))
+  for (const t of frames) {
+    pose(t)
+    nodes.forEach((node, i) => {
+      for (const key of Object.keys(samples[i])) samples[i][key].push(...node[key].toArray())
+    })
+  }
+  pose(0)
+  const tracks = []
+  samples.forEach((sample, i) => {
+    for (const [key, values] of Object.entries(sample)) {
+      const size = key === 'quaternion' ? 4 : 3
+      if (values.every((n, j) => Math.abs(n - values[j % size]) < 0.00001)) continue
+      const Track = size === 4 ? T.QuaternionKeyframeTrack : T.VectorKeyframeTrack
+      tracks.push(new Track(nodes[i].name + '.' + key, frames, values))
+    }
+  })
+  return new T.AnimationClip('Cycle', seconds, tracks)
+}
+
+// 全景的同一类零件合为一份顶点色几何，阵列里每台设备只占一个实例矩阵。
+function compact(root) {
+  root.updateMatrixWorld(true)
+  const pieces = []
+  root.traverse((node) => {
+    if (!node.isMesh || !node.visible) return
+    const source = node.geometry
+    const geo = source.index ? source.toNonIndexed() : source.clone()
+    geo.applyMatrix4(node.matrixWorld)
+    geo.deleteAttribute('uv')
+    const count = geo.attributes.position.count
+    const colors = new Float32Array(count * 3)
+    for (let i = 0; i < count; i++) node.material.color.toArray(colors, i * 3)
+    geo.setAttribute('color', new T.BufferAttribute(colors, 3))
+    pieces.push(geo)
+  })
+  return mergeGeometries(pieces)
+}
+const hall = new T.Scene()
+const paint = new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.53, metalness: 0.24 })
+function populate(name, root, points, scale = 1) {
+  const mesh = new T.InstancedMesh(compact(root), paint, points.length)
+  mesh.name = name
+  points.forEach(({ x, y = 0, z }, i) => {
+    const matrix = new T.Matrix4().makeScale(scale, scale, scale)
+    mesh.setMatrixAt(i, matrix.setPosition(x, y, z))
+  })
+  hall.add(mesh)
+}
+const machine = new T.Group()
+const door = cnc(machine, machine, 0, 0, 0, false)
+// 单机文件保留三段灯罩。整厂将各颜色单独实例化，便于逐台点亮。
+const tower = new T.Group()
+const lenses = [0xe94546, 0xffb127, 0x24ce81]
+lenses.forEach((color, i) => cyl(tower, color, 2.17, 4.99 - i * 0.41, 1, 0.245, 0.385))
+machine.add(tower)
+await save('cnc', machine, [motion(machine, 8, (t) => door(t / 8))])
+machine.remove(tower)
+door(0.5)
+populate('Machines', machine, machines)
+for (const [i, name] of ['Red', 'Amber', 'Green'].entries()) {
+  const lamp = new T.Group()
+  cyl(lamp, lenses[i], 2.17, 4.99 - i * 0.41, 1, 0.245, 0.385)
+  populate('Tower' + name, lamp, machines)
+}
+const robot = new T.Group()
+const poseArm = arm(robot, 0, 0)
+await save('robot-arm', robot, [motion(robot, 14, poseArm)])
+poseArm(1.8)
+populate('Arms', robot, arms, 1.37)
+const human = new T.Group()
+// 单元特写以输送线为原点，导出时平移到双脚中心，便于沿各线装托位复用。
+const rig = new T.Group()
+human.add(rig)
+rig.position.set(5.13, 0, -1.53)
+const poseHuman = humanoid(rig)
+await save('humanoid', human, [motion(human, 10, (t) => poseHuman(t, 1))])
+poseHuman(4.5)
+populate('Packers', human, packers, 1.35)
+const truck = new T.Group()
+vehicleBody(truck)
+await save('agv', truck)
+const cars = lines.map((line) => roadPoint(line.route, line.index % 2 ? 207 : 25))
+populate('Vehicles', truck, cars, 1.85)
+const pallet = new T.Group()
+box(pallet, steel, 0, 0.11, 0, 2.03, 0.22, 1.53)
+for (let i = 0; i < 12; i++)
+  sleeve(pallet).position.set((i % 4) * 0.46 - 0.69, 0.39, Math.floor(i / 4) * 0.48 - 0.48)
+await save('pallet', pallet)
+populate(
+  'Cargo',
+  pallet,
+  cars.map((p) => ({ ...p, y: 1.56 })),
+  1.85,
+)
+
+const cell = new T.Group()
+box(cell, 0x31485f, 0, 0.015, -4.6, 82, 0.12, 39)
+for (const side of [-1, 1]) {
+  box(cell, yellow, side * 40.8, 0.1, -4.6, 0.12, 0.04, 39)
+  box(cell, steel, side * 41.45, 0.13, -4.6, 0.28, 0.14, 39)
+  for (let z = -23; z <= 14; z += 2.5) {
+    box(cell, dark, side * 41.45, 0.7, z, 0.28, 1.3, 0.28)
+    box(cell, yellow, side * 41.45, 1.38, z, 0.29, 0.2, 0.29)
+  }
+  box(cell, yellow, side * 41.45, 1.2, -4.6, 0.085, 0.09, 39)
+}
+for (const [i] of processes.entries()) {
+  const z = rowZ(i)
+  for (const side of [-1, 1]) {
+    box(cell, 0x1c3045, side * 22, 0.096, z, 37.8, 0.06, 5.2)
+    box(cell, yellow, side * 22, 0.14, z + 2.58, 37.7, 0.025, 0.1)
+  }
+  box(cell, dark, 0, 0.82, z + 3.9, 79, 0.55, 1.7)
+  box(cell, steel, 0, 1.12, z + 3.9, 79, 0.09, 1.36)
+  box(cell, cyan, 0, 1.09, z + 4.77, 79, 0.07, 0.068)
+  for (let x = -39; x <= 39; x += 2) {
+    box(cell, dark, x, 0.42, z + 3.9, 0.2, 0.8, 1.44)
+    box(cell, black, x, 1.18, z + 3.9, 0.58, 0.06, 0.98)
+  }
+  for (let j = 0; j < 2; j++) {
+    const rail = sideRail(j, z)
+    cell.add(rail)
+  }
+  if (i < 2) box(cell, dark, i ? -39.4 : 39.4, 0.85, z + 9.4, 1.5, 0.48, 10)
+}
+function sideRail(j, z) {
+  const rail = new T.Group()
+  rail.position.set(j ? 3 : -3, 0, z - 0.5)
+  box(rail, steel, 0, 0.2, 0, 0.25, 0.3, 3.1)
+  box(rail, yellow, 0, 0.39, 0, 0.16, 0.14, 3.1)
+  return rail
+}
+for (const side of [-1, 1]) {
+  box(cell, steel, side * 23, 0.84, 11.6, 32, 1.6, 1.7)
+  box(cell, dark, side * 23, 1.74, 11.6, 32, 0.18, 1.8)
+  for (let x = 9; x < 38; x += 3.3) {
+    box(cell, 0x246889, side * x, 2.31, 11.6, 2.68, 1.09, 1.52)
+    box(cell, cyan, side * x, 2.28, 12.37, 1.1, 0.11, 0.03)
+  }
+}
+box(cell, dark, 0, 0.8, 12.6, 5.5, 1.6, 2.35)
+box(cell, orange, 0, 1.4, 13.79, 5.48, 0.16, 0.08)
+for (let i = 0; i < 12; i++)
+  box(cell, black, -1.77 + (i % 4) * 0.62, 1.61, 11.64 + Math.floor(i / 4) * 0.65, 0.53, 0.04, 0.53)
+populate('ProductionCells', cell, lines)
+const floor = new T.Group()
+box(floor, 0x142c44, 0, -1.35, 0, 180, 2.35, 156)
+box(floor, 0x41566b, 0, -0.14, 0, 178, 0.28, 155)
+for (const side of [-1, 1]) {
+  box(floor, cyan, 0, -0.74, side * 78.02, 179, 0.17, 0.06)
+  box(floor, cyan, side * 90.02, -0.74, 0, 0.06, 0.17, 155)
+  for (let x = -85; x <= 85; x += 5) box(floor, black, x, -1.8, side * 78.01, 3, 0.35, 0.1)
+}
+for (let route = 0; route < 3; route++) {
+  const { z } = roadPoint(route, 0)
+  box(floor, 0x162738, 0, 0.015, z + 3, 172, 0.08, 11)
+  for (const side of [-1, 1]) box(floor, yellow, 0, 0.08, z + 3 + side * 5.44, 172, 0.045, 0.13)
+  for (let x = -80; x <= 80; x += 4) box(floor, white, x, 0.09, z + 3, 1.65, 0.045, 0.12)
+  box(floor, 0x17768f, 0, 0.105, z + 6, 7, 0.06, 4.2)
+  for (const x of [-44, 44]) box(floor, 0x17768f, x, 0.105, z, 7, 0.06, 4.2)
+}
+populate('Deck', floor, [{ x: 0, z: 0 }])
+await save('factory', hall)

@@ -1,0 +1,353 @@
+.factory {
+  --amber: #ffbe57;
+  --red: #ff6774;
+  --mint: #3ee2b1;
+  --rule: 1px solid #20374c;
+}
+.factory nav a,
+.factory .fact,
+.factory .pair,
+.factory .alarm,
+.factory .signal-row {
+  display: flex;
+  align-items: center;
+  gap: 0.55em;
+}
+.factory nav a {
+  color: #adc0d6;
+  text-decoration: none;
+  padding: 0.7em;
+}
+.factory nav a:hover {
+  color: var(--aqua);
+}
+.factory .west {
+  grid-template-rows: 0.88fr 1.24fr;
+}
+.factory .east {
+  grid-template-rows: 1.24fr 1fr;
+}
+.factory .green {
+  color: var(--mint);
+}
+.factory .red {
+  color: var(--red);
+}
+.factory .amber {
+  color: var(--amber);
+}
+.factory .cruise {
+  color: #8abaeb;
+}
+.factory .signal-row i,
+.factory .pair i {
+  color: inherit;
+  box-shadow: 0 0 7px currentColor;
+}
+.factory .markers button {
+  border: 1px solid #44b6ed99;
+  border-radius: 3px;
+  background: linear-gradient(120deg, #124166, #0a1a32);
+  font-weight: 600;
+  font-size: 0.91em;
+  box-shadow: 0 2px 10px #03152b88;
+}
+.factory .markers button:after {
+  background: var(--aqua);
+  height: 0.54em;
+}
+.factory .views button {
+  padding: 0.55em 0.82em;
+}
+.factory .line-title {
+  color: #d8f3ff;
+  letter-spacing: 0.04em;
+}
+.factory .line-title svg {
+  color: var(--aqua);
+}
+.factory h3 button {
+  margin-left: auto;
+  color: #98c7e9;
+  font-size: 0.82em;
+  font-weight: 400;
+  padding: 0.4em 0 0.4em 0.4em;
+}
+.factory h3 button:hover {
+  color: #fff;
+}
+.factory article {
+  overflow: hidden;
+}
+.factory .asset-count {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  text-align: center;
+  align-items: center;
+  flex: 1;
+}
+.asset-count div,
+.asset-count button {
+  display: block;
+  color: #a7bfd4;
+  font-size: 0.94em;
+}
+.asset-count > * + * {
+  border-left: var(--rule);
+}
+.asset-count strong {
+  font:
+    600 2.05em/1.18 Bahnschrift,
+    'Segoe UI',
+    sans-serif;
+  display: block;
+  color: #ecfaff;
+  letter-spacing: 0.02em;
+  text-shadow: 0 0 0.48em #4fbfff77;
+}
+.health {
+  margin: 0 var(--in);
+  border-top: var(--rule);
+  flex: 1.6;
+  display: flex;
+  align-items: center;
+  gap: 1.05vw;
+}
+.health > div:last-child {
+  flex: 1;
+}
+.dial {
+  width: min(7.8vw, 14vh);
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: conic-gradient(
+    var(--mint) var(--run),
+    var(--amber) var(--run) var(--warn),
+    var(--red) var(--warn)
+  );
+  box-shadow: 0 0 1.5em #49cfff20;
+  position: relative;
+}
+.dial:after {
+  content: '';
+  position: absolute;
+  inset: -0.36em;
+  border-radius: 50%;
+  background: repeating-conic-gradient(#5492bd 0 1deg, transparent 1deg 6deg);
+  mask-image: radial-gradient(transparent 66%, black 67%);
+}
+.dial div {
+  width: 88%;
+  aspect-ratio: 1;
+  background: radial-gradient(#102d47, #091d30);
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #99b5cb;
+  font-size: 0.82em;
+}
+.dial b {
+  font:
+    600 1.85em/1.18 Bahnschrift,
+    'Segoe UI',
+    sans-serif;
+  color: white;
+}
+.dial small {
+  font-size: 0.62em;
+  color: #d9f6ff;
+}
+.signal-row {
+  font-size: 0.86em;
+  white-space: nowrap;
+}
+.signal-row span {
+  color: #bed3e9;
+}
+.signal-row strong {
+  margin-left: auto;
+  font-size: 1.23em;
+}
+.signal-row + .signal-row {
+  margin-top: 1.05vh;
+}
+.factory .lines > button,
+.fleet-panel > button {
+  margin: 0 var(--in);
+  flex: 1;
+  justify-content: space-between;
+  white-space: nowrap;
+}
+.factory .lines > button + button,
+.fleet-panel > button + button,
+.factory .alarm + .alarm {
+  border-top: var(--rule);
+}
+.factory .lines b {
+  color: #e5f3ff;
+  font-weight: 500;
+}
+.factory .lines button > span:last-of-type {
+  font-size: 0.85em;
+  color: var(--dim);
+}
+.factory .lines strong {
+  font:
+    600 1.3em Bahnschrift,
+    'Segoe UI',
+    sans-serif;
+}
+.factory .lines button svg {
+  color: #7290a9;
+  width: 1em;
+}
+.factory .cells {
+  display: grid;
+  grid-template-columns: repeat(12, 1fr);
+  width: 41%;
+  gap: 0.17em;
+}
+.cells span {
+  height: 0.35em;
+  background: currentColor;
+  border-radius: 1px;
+}
+.cells .green {
+  opacity: 0.83;
+}
+.factory .chosen {
+  background: #163854;
+}
+.factory .alerts h3 b {
+  font-size: 0.78em;
+  border: 1px solid #b7536255;
+  color: #ff9d95;
+  background: #472936;
+  padding: 0 0.53em;
+  border-radius: 4px;
+}
+.alert-list,
+.factory .jobs {
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #325679 transparent;
+}
+.alert-list {
+  padding: 0 var(--in);
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.factory .alarm {
+  justify-content: space-between;
+  flex: 1;
+  min-height: 16.66%;
+  max-height: 25%;
+  font-size: 0.91em;
+}
+.alarm > button {
+  flex: 1;
+  text-align: left;
+  height: 100%;
+}
+.alarm strong {
+  color: inherit;
+  display: block;
+  font-weight: 500;
+}
+.alarm small {
+  display: block;
+  letter-spacing: 0.025em;
+}
+.alarm > div {
+  text-align: right;
+}
+.alarm > div button {
+  margin-left: auto;
+  font-size: 0.9em;
+  color: #95e8ff;
+  line-height: 1.6;
+  padding: 0 0.2em;
+}
+.alarm > button:hover {
+  color: inherit;
+}
+.empty {
+  margin: auto;
+  color: var(--dim);
+}
+.fleet-panel > button {
+  font-size: 0.88em;
+}
+.fleet-panel > button span {
+  color: #adc1d9;
+}
+.fleet-panel b {
+  font-weight: 500;
+}
+.factory .pair,
+.factory .details label {
+  justify-content: space-between;
+  color: #b6cadf;
+}
+.details select,
+.factory .submit {
+  padding: 0.56em 0.84em;
+  border-radius: 4px;
+  border: 1px solid #345776;
+  color: white;
+}
+.factory .submit {
+  justify-content: center;
+  color: var(--aqua);
+  background: #123d53;
+  border-color: #246482;
+}
+.factory .jobs {
+  height: 8vh;
+}
+.factory .details [role='status'] {
+  font-size: 0.9em;
+  color: var(--aqua);
+}
+.factory footer .fact {
+  color: #b8cde0;
+  border-left: var(--rule);
+  padding-left: 1.22em;
+}
+.factory .spacer {
+  flex: 1;
+}
+.factory .live {
+  color: var(--aqua);
+}
+@media (max-aspect-ratio: 3/2) {
+  .factory .views button {
+    padding: 0.55em 0.5em;
+  }
+  .dial {
+    width: 8.6vw;
+  }
+}
+@media (max-width: 1150px) {
+  .factory .views button {
+    padding: 0.45em;
+  }
+  .factory nav a {
+    padding: 0.2em;
+  }
+  .factory .alarm {
+    font-size: 0.86em;
+  }
+  .factory .lines > button,
+  .fleet-panel > button {
+    margin: 0 9px;
+  }
+  .factory .health {
+    margin: 0 10px;
+  }
+}

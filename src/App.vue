@@ -164,13 +164,14 @@ onUnmounted(() => {
 <template>
   <div class="dashboard" :class="{ tour }">
     <header>
-      <div class="brand"><span>精密加工车间数字孪生</span></div>
+      <div class="brand"><span>零件加工单元特写</span></div>
       <nav>
         <button v-for="(name, i) in tabs" :key="name" :class="{ active: nav === i }" @click="tab(i)">
           <component :is="navIcons[i]" />{{ name }}
         </button>
       </nav>
       <div class="clock">
+        <a href="/" style="color: var(--aqua); text-decoration: none">返回全厂</a>
         <span class="online"><i />模拟{{ line.playing ? '运行' : '暂停' }}</span
         ><span>{{ clock(line.time) }}</span>
         <button title="全屏" @click="expand"><Minimize v-if="fullscreen" /><Maximize v-else /></button>

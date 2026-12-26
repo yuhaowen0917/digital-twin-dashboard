@@ -96,7 +96,7 @@ export function conveyor(p: Parent, x: number, z: number, len: number, angle = 0
     cyl(g, steel, i, 1.02, 0, 0.103, 1.04).rotation.x = pi / 2
 }
 
-export function cnc(p: Parent, moving: Parent, x: number, z: number, angle: number) {
+export function cnc(p: Parent, moving: Parent, x: number, z: number, angle: number, fixedLamp = true) {
   const g = group(p, x, 0, z)
   g.rotation.y = angle
   box(g, black, 0, 0.25, 0, 5.15, 0.5, 3.1, 0.08)
@@ -144,7 +144,7 @@ export function cnc(p: Parent, moving: Parent, x: number, z: number, angle: numb
       box(g, steel, 1.15 + j * 0.14, 3.69, -0.62 + i * 1.2, 0.04, 0.04, 0.75)
   }
   cyl(g, dark, 2.17, 3.77, 1, 0.08, 0.55)
-  cyl(g, green, 2.17, 4.13, 1, 0.105, 0.28)
+  if (fixedLamp) cyl(g, green, 2.17, 4.13, 1, 0.105, 0.28)
   return (progress: number) => {
     const open =
       1 - T.MathUtils.smoothstep(progress, 0, 0.12) + T.MathUtils.smoothstep(progress, 0.9, 1)
@@ -308,7 +308,7 @@ export function humanoid(parent: Parent) {
     })
   }
 }
-export function amr(p: Parent) {
+export function vehicleBody(p: Parent) {
   const g = group(p)
   box(g, black, 0, 0.24, 0, 2.23, 0.38, 1.57, 0.14)
   box(g, orange, 0, 0.48, 0, 2.28, 0.35, 1.59, 0.1)
@@ -328,6 +328,11 @@ export function amr(p: Parent) {
     box(g, cyan, s * 0.73, 0.46, 0.8, 0.47, 0.07, 0.02)
     box(g, black, s * 1.14, 0.43, 0, 0.04, 0.28, 0.68)
   }
+  return g
+}
+
+export function amr(p: Parent) {
+  const g = vehicleBody(p)
   const tray = group(g, 0, 0.8, 0)
   box(tray, steel, 0, 0.08, 0, 2.05, 0.16, 1.56)
   for (let i = 0; i < 12; i++)
