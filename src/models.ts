@@ -160,7 +160,7 @@ function connect(m: T.Mesh, a: T.Vector3, b: T.Vector3) {
   m.quaternion.setFromUnitVectors(up, d.normalize())
 }
 
-export function arm(p: Parent, x: number, z: number) {
+export function arm(p: Parent, x: number, z: number, transfer = false) {
   const g = group(p, x, 0, z)
   cyl(g, black, 0, 0.12, 0, 0.64, 0.24)
   cyl(g, orange, 0, 0.44, 0, 0.51, 0.44)
@@ -186,6 +186,19 @@ export function arm(p: Parent, x: number, z: number) {
     const bend = 0.13 + 0.28 * Math.sin(a * 2)
     const elbow = v(0, 1.77 * Math.cos(bend), 1.77 * Math.sin(bend))
     const wrist = elbow.clone().add(v(0, -1.56 * Math.sin(bend), 1.56 * Math.cos(bend)))
+    if (transfer) {
+      // 轨道工位面向机床、背靠输送带。抬腕后转向，按两段连杆的固定长度求肘点。
+      const smooth = T.MathUtils.smoothstep
+      const towardBelt = smooth(t, 1.5, 4.2) - smooth(t, 5.8, 8.5)
+      const machine = smooth(t, 0, 1) - smooth(t, 1.5, 2.6) + smooth(t, 7.4, 8.5) - smooth(t, 9, 10)
+      const belt = smooth(t, 3.2, 4.3) - smooth(t, 5.7, 6.8)
+      pivot.rotation.y = pi * (1 - towardBelt)
+      wrist.set(0, 1.95 - 0.72 * machine - 1.07 * belt, 1.28 + 0.6 * machine + 0.73 * belt)
+      const distance = wrist.length()
+      const axis = Math.atan2(wrist.z, wrist.y)
+      const angle = axis - Math.acos((1.77 ** 2 + distance ** 2 - 1.56 ** 2) / (2 * 1.77 * distance))
+      elbow.set(0, 1.77 * Math.cos(angle), 1.77 * Math.sin(angle))
+    }
     joints[1].position.copy(elbow)
     joints[2].position.copy(wrist)
     connect(lower, v(), elbow)

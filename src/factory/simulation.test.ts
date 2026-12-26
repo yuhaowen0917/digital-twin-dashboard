@@ -1,14 +1,63 @@
 import { expect, it } from 'vitest'
-import { lines, machines, arms, packers, perLine, forward, pickup, depot, roadPoint } from './layout'
+import {
+  lines,
+  machines,
+  arms,
+  packers,
+  perLine,
+  forward,
+  pickup,
+  depot,
+  roadPoint,
+  routes,
+  packersPerLine,
+  spacing,
+  stationPeriod,
+  railSpeed,
+  armService,
+  taktSeconds,
+  packSeconds,
+  palletSize,
+  palletInterval,
+  fleet,
+  railPose,
+} from './layout'
 import { Dispatch, Factory, location } from './simulation'
 
-it('assigns unique machines and aligns both pickup stations with each loop', () => {
+it('assigns unique machines and aligns every pickup station with its loop', () => {
   expect(new Set(machines.map((m) => m.id)).size).toBe(216)
-  expect(arms.length + packers.length).toBe(24)
+  expect(arms.flatMap((arm) => arm.served)).toEqual(machines)
+  for (const arm of arms) {
+    expect(arm.served.every((m) => m.line === arm.line && m.stage === arm.stage)).toBe(true)
+    expect(
+      arm.served.length * armService + (3 * (arm.right - arm.left)) / railSpeed,
+    ).toBeLessThanOrEqual(taktSeconds)
+  }
+  expect(packSeconds * palletSize).toBeLessThanOrEqual(stationPeriod)
+  expect(fleet.length).toBeGreaterThan(lines.length)
   for (const line of lines) {
     expect(machines.filter((m) => m.line === line)).toHaveLength(perLine)
-    expect(roadPoint(line.route, pickup(line.index))).toEqual({ x: line.x, z: line.z + 17 })
+    const stations = packers.filter((p) => p.line === line)
+    expect(stations).toHaveLength(packersPerLine)
+    for (const p of stations)
+      expect(roadPoint(line.route, pickup(p.index))).toEqual({ x: p.x, z: line.z + 17 })
     expect(roadPoint(line.route, depot)).toEqual({ x: 0, z: line.z + 23 })
+  }
+})
+
+it('reaches every assigned door within the rail speed limit', () => {
+  for (const arm of arms) {
+    const positions = new Set<number>()
+    let previous = railPose(arm, 0).x
+    let peakSpeed = 0
+    for (let tick = 1; tick <= taktSeconds * 20; tick++) {
+      const { x, phase } = railPose(arm, tick / 20)
+      if (phase > 0 && phase < armService) positions.add(x)
+      peakSpeed = Math.max(peakSpeed, Math.abs(x - previous) * 20)
+      previous = x
+    }
+    expect(peakSpeed).toBeLessThanOrEqual(railSpeed)
+    expect(positions).toEqual(new Set(arm.served.map((m) => m.x - 0.42)))
   }
 })
 
@@ -27,30 +76,38 @@ it('retains the red light until recovery even after acknowledging a fault', () =
 
 it('dispatches the nearest car along the route and prevents duplicate waiting requests', () => {
   const dispatch = new Dispatch()
-  dispatch.enqueue(1)
-  expect(dispatch.cars[1].task?.line).toBe(1)
-  dispatch.enqueue(0)
-  expect(dispatch.enqueue(1, true)).toBe(true)
-  expect(dispatch.enqueue(1, true)).toBe(false)
-  expect(dispatch.cars.slice(2).every((c) => !c.task)).toBe(true)
+  const target = packers[packersPerLine]
+  const available = dispatch.cars.filter((c) => c.route === target.line.route)
+  const distance = (position: number) => forward(position, pickup(target.index))
+  const nearest = available.sort((a, b) => distance(a.position) - distance(b.position))[0]
+  dispatch.enqueue(target.index)
+  expect(nearest.task?.station).toBe(target.index)
+  expect(dispatch.enqueue(target.index, true)).toBe(true)
+  expect(dispatch.enqueue(target.index, true)).toBe(false)
+  expect(dispatch.cars.filter((c) => c.task)).toHaveLength(1)
   for (let i = 0; i < 8000; i++) dispatch.advance()
   expect(dispatch.queue).toHaveLength(0)
-  expect(dispatch.cars.reduce((n, c) => n + c.completed, 0)).toBe(3)
+  expect(dispatch.cars.reduce((n, c) => n + c.completed, 0)).toBe(2)
 })
 
 it('keeps clearance through turns and reconciles light counts over an hour', () => {
   const factory = new Factory()
   let minGap = Infinity
   let physicalGap = Infinity
+  const groups = routes.map((route) => factory.dispatch.cars.filter((c) => c.route === route))
+  let maxQueue = 0
   for (let i = 0; i < 72000; i++) {
     factory.advance(0.05)
-    for (let n = 0; n < 6; n += 2) {
-      const a = factory.dispatch.cars[n]
-      const b = factory.dispatch.cars[n + 1]
-      minGap = Math.min(minGap, forward(a.position, b.position), forward(b.position, a.position))
-      const p = location(a),
-        q = location(b)
-      physicalGap = Math.min(physicalGap, Math.hypot(p.x - q.x, p.z - q.z))
+    maxQueue = Math.max(maxQueue, factory.dispatch.queue.length)
+    for (const group of groups) {
+      for (let n = 0; n < group.length; n++) {
+        const a = group[n],
+          b = group[(n + 1) % group.length]
+        minGap = Math.min(minGap, forward(a.position, b.position))
+        const p = location(a),
+          q = location(b)
+        physicalGap = Math.min(physicalGap, Math.hypot(p.x - q.x, p.z - q.z))
+      }
     }
     if (i % 400 === 0) {
       expect(Object.values(factory.totals).reduce((a, b) => a + b)).toBe(machines.length)
@@ -58,10 +115,13 @@ it('keeps clearance through turns and reconciles light counts over an hour', () 
       expect(factory.active.every((a) => factory.lights[a.machine] === a.severity)).toBe(true)
     }
   }
-  expect(minGap).toBeGreaterThanOrEqual(7.499)
+  expect(minGap).toBeGreaterThanOrEqual(spacing - 1e-6)
   expect(physicalGap).toBeGreaterThan(5.2)
   expect(factory.history).toHaveLength(50)
-  expect(factory.dispatch.cars.every((c) => c.completed > 10)).toBe(true)
+  const completed = factory.dispatch.cars.reduce((n, c) => n + c.completed, 0)
+  expect(maxQueue).toBeLessThanOrEqual(packers.length)
+  expect(completed).toBeGreaterThanOrEqual((lines.length * 3600) / palletInterval - fleet.length)
+  expect(groups.every((group) => group.some((c) => c.completed > 0))).toBe(true)
 })
 it('produces the same snapshot regardless of frame batching', () => {
   const a = new Factory(),

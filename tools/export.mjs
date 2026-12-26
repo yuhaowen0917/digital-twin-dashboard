@@ -19,7 +19,20 @@ import {
   cyan,
   sleeve,
 } from '../src/models.ts'
-import { machines, lines, arms, packers, rowZ, roadPoint, processes } from '../src/factory/layout.ts'
+import {
+  machines,
+  lines,
+  arms,
+  packers,
+  rowZ,
+  roadPoint,
+  processes,
+  fleet,
+  routes,
+  armService,
+  conveyorDistance,
+  railPose,
+} from '../src/factory/layout.ts'
 
 // GLTFExporter 的二进制模式只用到 FileReader 的 Blob 读取接口。
 globalThis.FileReader ??= class {
@@ -115,10 +128,15 @@ for (const [i, name] of ['Red', 'Amber', 'Green'].entries()) {
   populate('Tower' + name, lamp, machines)
 }
 const robot = new T.Group()
-const poseArm = arm(robot, 0, 0)
-await save('robot-arm', robot, [motion(robot, 14, poseArm)])
+const poseArm = arm(robot, 0, 0, true)
+await save('robot-arm', robot, [motion(robot, armService, poseArm)])
 poseArm(1.8)
-populate('Arms', robot, arms, 1.37)
+populate(
+  'Arms',
+  robot,
+  arms.map((station) => ({ ...station, x: railPose(station, 0).x, y: 0.12 })),
+  1.12,
+)
 const human = new T.Group()
 // 单元特写以输送线为原点，导出时平移到双脚中心，便于沿各线装托位复用。
 const rig = new T.Group()
@@ -131,7 +149,7 @@ populate('Packers', human, packers, 1.35)
 const truck = new T.Group()
 vehicleBody(truck)
 await save('agv', truck)
-const cars = lines.map((line) => roadPoint(line.route, line.index % 2 ? 207 : 25))
+const cars = fleet.map((car) => roadPoint(car.route, car.position))
 populate('Vehicles', truck, cars, 1.85)
 const pallet = new T.Group()
 box(pallet, steel, 0, 0.11, 0, 2.03, 0.22, 1.53)
@@ -158,42 +176,49 @@ for (const side of [-1, 1]) {
 }
 for (const [i] of processes.entries()) {
   const z = rowZ(i)
+  const belt = z + conveyorDistance
   for (const side of [-1, 1]) {
-    box(cell, 0x1c3045, side * 22, 0.096, z, 37.8, 0.06, 5.2)
-    box(cell, yellow, side * 22, 0.14, z + 2.58, 37.7, 0.025, 0.1)
+    box(cell, 0x1c3045, side * 20.6, 0.096, z, 35.8, 0.06, 5.2)
+    box(cell, yellow, side * 20.6, 0.14, z + 2.58, 35.8, 0.025, 0.1)
   }
-  box(cell, dark, 0, 0.82, z + 3.9, 79, 0.55, 1.7)
-  box(cell, steel, 0, 1.12, z + 3.9, 79, 0.09, 1.36)
-  box(cell, cyan, 0, 1.09, z + 4.77, 79, 0.07, 0.068)
+  box(cell, dark, 0, 0.82, belt, 79.6, 0.55, 1.32)
+  box(cell, steel, 0, 1.12, belt, 79.6, 0.09, 1.1)
+  box(cell, cyan, 0, 1.09, belt + 0.67, 79.6, 0.07, 0.068)
   for (let x = -39; x <= 39; x += 2) {
-    box(cell, dark, x, 0.42, z + 3.9, 0.2, 0.8, 1.44)
-    box(cell, black, x, 1.18, z + 3.9, 0.58, 0.06, 0.98)
+    box(cell, dark, x, 0.42, belt, 0.2, 0.8, 1.24)
+    box(cell, black, x, 1.18, belt, 0.58, 0.06, 0.91)
   }
-  for (let j = 0; j < 2; j++) {
-    const rail = sideRail(j, z)
-    cell.add(rail)
-  }
-  if (i < 2) box(cell, dark, i ? -39.4 : 39.4, 0.85, z + 9.4, 1.5, 0.48, 10)
-}
-function sideRail(j, z) {
-  const rail = new T.Group()
-  rail.position.set(j ? 3 : -3, 0, z - 0.5)
-  box(rail, steel, 0, 0.2, 0, 0.25, 0.3, 3.1)
-  box(rail, yellow, 0, 0.39, 0, 0.16, 0.14, 3.1)
-  return rail
-}
-for (const side of [-1, 1]) {
-  box(cell, steel, side * 23, 0.84, 11.6, 32, 1.6, 1.7)
-  box(cell, dark, side * 23, 1.74, 11.6, 32, 0.18, 1.8)
-  for (let x = 9; x < 38; x += 3.3) {
-    box(cell, 0x246889, side * x, 2.31, 11.6, 2.68, 1.09, 1.52)
-    box(cell, cyan, side * x, 2.28, 12.37, 1.1, 0.11, 0.03)
+  // 两侧转运线位于机床外缘和护栏之间，三排按蛇形衔接。
+  if (i < processes.length - 1) {
+    const length = rowZ(i + 1) - z
+    box(cell, dark, i % 2 ? -39.8 : 39.8, 0.85, belt + length / 2, 1.15, 0.48, length)
   }
 }
-box(cell, dark, 0, 0.8, 12.6, 5.5, 1.6, 2.35)
-box(cell, orange, 0, 1.4, 13.79, 5.48, 0.16, 0.08)
+const rail = new T.Group()
+const railLength = arms[0].right - arms[0].left + 1.8
+box(rail, black, 0, 0.07, 0, railLength, 0.14, 1.46)
+for (const s of [-1, 1]) {
+  box(rail, steel, 0, 0.15, s * 0.47, railLength, 0.08, 0.12)
+  box(rail, yellow, 0, 0.15, s * 0.7, railLength, 0.03, 0.06)
+}
+populate('LinearRails', rail, arms)
+const station = new T.Group()
+box(station, dark, 0, 0.8, 1.9, 5.5, 1.6, 2.35)
+box(station, orange, 0, 1.4, 3.09, 5.48, 0.16, 0.08)
 for (let i = 0; i < 12; i++)
-  box(cell, black, -1.77 + (i % 4) * 0.62, 1.61, 11.64 + Math.floor(i / 4) * 0.65, 0.53, 0.04, 0.53)
+  box(station, black, -1.77 + (i % 4) * 0.62, 1.61, 0.94 + Math.floor(i / 4) * 0.65, 0.53, 0.04, 0.53)
+box(station, steel, 0, 0.9, 3.94, 3.5, 1.18, 1.66)
+for (let x = -1.5; x <= 1.5; x += 0.3) box(station, black, x, 1.5, 3.94, 0.15, 0.1, 1.64)
+box(station, 0x17768f, 0, 0.105, 6.3, 7, 0.06, 4.2)
+populate('PackingStations', station, packers)
+for (const x of [-34, -12, 12, 34]) {
+  box(cell, steel, x, 0.84, 11.6, 10, 1.6, 1.7)
+  box(cell, dark, x, 1.74, 11.6, 10, 0.18, 1.8)
+  for (const dx of [-3.3, 0, 3.3]) {
+    box(cell, 0x246889, x + dx, 2.31, 11.6, 2.68, 1.09, 1.52)
+    box(cell, cyan, x + dx, 2.28, 12.37, 1.1, 0.11, 0.03)
+  }
+}
 populate('ProductionCells', cell, lines)
 const floor = new T.Group()
 box(floor, 0x142c44, 0, -1.35, 0, 180, 2.35, 156)
@@ -203,13 +228,12 @@ for (const side of [-1, 1]) {
   box(floor, cyan, side * 90.02, -0.74, 0, 0.06, 0.17, 155)
   for (let x = -85; x <= 85; x += 5) box(floor, black, x, -1.8, side * 78.01, 3, 0.35, 0.1)
 }
-for (let route = 0; route < 3; route++) {
+for (const route of routes) {
   const { z } = roadPoint(route, 0)
   box(floor, 0x162738, 0, 0.015, z + 3, 172, 0.08, 11)
   for (const side of [-1, 1]) box(floor, yellow, 0, 0.08, z + 3 + side * 5.44, 172, 0.045, 0.13)
   for (let x = -80; x <= 80; x += 4) box(floor, white, x, 0.09, z + 3, 1.65, 0.045, 0.12)
   box(floor, 0x17768f, 0, 0.105, z + 6, 7, 0.06, 4.2)
-  for (const x of [-44, 44]) box(floor, 0x17768f, x, 0.105, z, 7, 0.06, 4.2)
 }
 populate('Deck', floor, [{ x: 0, z: 0 }])
 await save('factory', hall)

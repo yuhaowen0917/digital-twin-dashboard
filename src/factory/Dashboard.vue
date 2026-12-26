@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, triggerRef } from 'vue'
+import { computed, ref, triggerRef, watch } from 'vue'
 import {
   LayoutGrid,
   Truck,
@@ -30,7 +30,17 @@ import {
   Check,
 } from 'lucide-vue-next'
 import { clock } from '../line'
-import { lines, machines, perLine, arms, packers } from './layout'
+import {
+  lines,
+  machines,
+  perLine,
+  arms,
+  packers,
+  packersPerLine,
+  processes,
+  routes,
+  stationPeriod,
+} from './layout'
 import { useFactory } from './useFactory'
 import type { Vehicle, Alarm, Signal } from './simulation'
 import './dashboard.css'
@@ -53,13 +63,33 @@ const {
 const history = ref(false)
 const labels = ref(true)
 const dispatching = ref(false)
-const selectedLine = ref(0)
+const selectedStation = ref(0)
+const route = ref(0)
+const robots = [
+  ...arms.map((arm, i) => ({
+    line: arm.line,
+    name: processes[arm.stage] + ' · 工业臂 ' + (i + 1),
+    index: i,
+    coverage: arm.served[0].id + ' ~ ' + arm.served[arm.served.length - 1].id,
+  })),
+  ...packers.map((station) => ({
+    line: station.line,
+    name: '双臂装托 · ' + station.id,
+    index: arms.length + station.index,
+    coverage: station.id + ' → ' + (station.line.route + 1) + ' 号库',
+  })),
+]
+const robot = computed(() => (view.value.kind === 'robot' ? robots[view.value.index] : undefined))
+watch(view, (next) => {
+  if (next.kind === 'car') route.value = model.value.dispatch.cars[next.index].route
+  if (next.kind === 'line') route.value = lines[next.index].route
+})
 const feedback = ref('')
 const signalLabels: Record<Signal, string> = { green: '运行', amber: '待机 / 预警', red: '故障' }
 const totals = computed(() => model.value.totals)
 const utilization = computed(() => ((totals.value.green / machines.length) * 100).toFixed(1))
 const alarms = computed(() => (history.value ? [...model.value.history] : [...model.value.active]))
-const cars = computed(() => model.value.dispatch.cars.map((car) => ({ ...car })))
+const cars = computed(() => model.value.dispatch.cars.map((car, index) => ({ ...car, index })))
 const completed = computed(() => cars.value.reduce((sum, car) => sum + car.completed, 0))
 const selected = computed(() =>
   view.value.kind === 'machine' ? machines[view.value.index] : undefined,
@@ -67,12 +97,7 @@ const selected = computed(() =>
 const currentAlarm = computed(() => model.value.active.find((a) => a.machine === selected.value?.index))
 const following = computed(() => (view.value.kind === 'car' ? cars.value[view.value.index] : undefined))
 const viewName = computed(() => {
-  if (view.value.kind === 'robot') {
-    const index = view.value.index
-    return index >= arms.length
-      ? lines[index - arms.length].id + ' 线 · 双臂装托'
-      : lines[Math.floor(index / 3)].id + ' 线 · 工业臂 ' + (index + 1)
-  }
+  if (robot.value) return robot.value.line.id + ' 线 · ' + robot.value.name
   if (selected.value) return selected.value.id + ' · ' + selected.value.process
   if (following.value) return following.value.id + ' · ' + following.value.phase
   if (view.value.kind === 'line') return lines[view.value.index].id + ' 线 · 加工单元'
@@ -83,10 +108,14 @@ function home() {
   dispatching.value = false
   focus({ kind: 'all', index: 0 })
 }
+function chooseRobot(event: Event) {
+  focus({ kind: 'robot', index: Number((event.target as HTMLSelectElement).value) })
+}
 function showRobot() {
+  dispatching.value = false
   const index =
     view.value.kind === 'line'
-      ? view.value.index + arms.length
+      ? view.value.index * packersPerLine + arms.length
       : view.value.kind === 'robot'
         ? (view.value.index + 1) % (arms.length + packers.length)
         : arms.length
@@ -101,14 +130,17 @@ function track(index: number) {
   focus({ kind: 'car', index })
 }
 function logistics() {
+  if (!dispatching.value)
+    selectedStation.value = packers.find((p) => p.line.route === route.value)!.index
   dispatching.value = !dispatching.value
   feedback.value = ''
   focus({ kind: dispatching.value ? 'top' : 'all', index: 0 })
 }
 function addTask() {
-  const line = selectedLine.value
-  const added = model.value.dispatch.enqueue(line, true)
-  feedback.value = lines[line].id + ' 线' + (added ? '取托任务已受理' : '已有排队任务')
+  const station = packers[selectedStation.value]
+  const added = model.value.dispatch.enqueue(station.index, true)
+  feedback.value = station.id + (added ? ' 取托任务已受理' : ' 已有手动任务排队')
+  route.value = station.line.route
   triggerRef(model)
 }
 function acknowledge(alarm: Alarm) {
@@ -117,7 +149,7 @@ function acknowledge(alarm: Alarm) {
 }
 function task(car: Vehicle) {
   return car.task
-    ? lines[car.task.line].id + ' 线 → ' + (car.route + 1) + ' 号库'
+    ? packers[car.task.station].id + ' → ' + (car.route + 1) + ' 号库'
     : car.route + 1 + ' 号环路'
 }
 function togglePresentation() {
@@ -274,21 +306,22 @@ function togglePresentation() {
           </h3>
           <div class="inside">
             <label
-              >取托产线
-              <select v-model.number="selectedLine" aria-label="取托产线">
-                <option v-for="line in lines" :key="line.id" :value="line.index">
-                  {{ line.id }} 线 → {{ line.route + 1 }} 号库
+              >取托工位
+              <select v-model.number="selectedStation" aria-label="取托工位" @change="feedback = ''">
+                <option v-for="station in packers" :key="station.id" :value="station.index">
+                  {{ station.id }} → {{ station.line.route + 1 }} 号库
                 </option>
               </select>
             </label>
             <button class="submit" @click="addTask"><Truck />追加取托任务</button>
-            <div role="status">{{ feedback || '按顺行距离自动分配空闲车辆' }}</div>
+            <div role="status">{{ feedback || '按到达时间和已完成托数派车' }}</div>
             <div class="pair">
               排队中<strong>{{ model.dispatch.queue.length }} 单</strong>
             </div>
             <div class="jobs">
               <div v-for="job in model.dispatch.queue" :key="job.id" class="pair">
-                #{{ job.id }} · {{ lines[job.line].id }} 线 → {{ lines[job.line].route + 1 }} 号库
+                #{{ job.id }} · {{ packers[job.station].id }} →
+                {{ packers[job.station].line.route + 1 }} 号库
                 <small>{{ job.manual ? '手动' : '自动' }}</small>
               </div>
               <small v-if="!model.dispatch.queue.length">暂无排队任务</small>
@@ -329,21 +362,66 @@ function togglePresentation() {
             </button>
           </div>
         </article>
+        <article v-else-if="robot" class="details">
+          <h3>
+            <ScanLine />机器人分工<button @click="home" title="关闭"><X /></button>
+          </h3>
+          <div class="inside">
+            <select aria-label="选择机器人" :value="robot.index" @change="chooseRobot">
+              <optgroup v-for="line in lines" :key="line.id" :label="line.id + ' 线'">
+                <option
+                  v-for="r in robots.filter((r) => r.line === line)"
+                  :key="r.index"
+                  :value="r.index"
+                >
+                  {{ line.id }} 线 · {{ r.name }}
+                </option>
+              </optgroup>
+            </select>
+            <div class="pair">
+              服务范围<strong>{{ robot.coverage }}</strong>
+            </div>
+            <div class="pair" v-if="robot.index < arms.length">
+              轨道行程<strong
+                >{{ (arms[robot.index].right - arms[robot.index].left).toFixed(1) }} 米</strong
+              >
+            </div>
+            <div class="pair" v-else>
+              出托间隔<strong>{{ stationPeriod }} 秒</strong>
+            </div>
+            <button class="submit" @click="focus({ kind: 'line', index: robot.line.index })">
+              查看产线
+            </button>
+          </div>
+        </article>
         <article v-else class="fleet-panel">
           <h3>
             <Truck />AGV 运输 <button @click="logistics">调度 <ChevronRight /></button>
           </h3>
-          <button
-            v-for="(car, i) in cars"
-            :key="car.id"
-            :class="{ chosen: following === car }"
-            @click="track(i)"
-          >
-            <strong>{{ car.id }}</strong><span>{{ task(car) }}</span
-            ><b :class="car.yielding ? 'amber' : car.task ? 'green' : 'cruise'">{{
-              car.yielding ? '让行' : car.phase
-            }}</b>
-          </button>
+          <div class="routes">
+            <button v-for="r in routes" :key="r" :class="{ active: r === route }" @click="route = r">
+              {{
+                lines
+                  .filter((l) => l.route === r)
+                  .map((l) => l.id)
+                  .join(' / ')
+              }}
+              线
+            </button>
+          </div>
+          <div class="fleet-list">
+            <button
+              v-for="car in cars.filter((c) => c.route === route)"
+              :key="car.id"
+              :class="{ chosen: following === car }"
+              @click="track(car.index)"
+            >
+              <strong>{{ car.id }}</strong><small>{{ task(car) }}</small
+              ><b :class="car.yielding ? 'amber' : car.task ? 'green' : 'cruise'">{{
+                car.yielding ? '让行' : car.phase
+              }}</b>
+            </button>
+          </div>
         </article>
       </aside>
     </main>

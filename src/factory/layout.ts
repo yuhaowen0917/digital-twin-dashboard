@@ -1,6 +1,7 @@
 // 全景、GLB 导出与调度共用米制坐标，Y 为高度，Z 正方向指向车间南侧。
 export const processes = ['车削', '铣削', '钻孔']
 export const perStage = 12
+const machinePitch = 6
 export const perLine = perStage * processes.length
 export const linePitch = 52
 export const lineNames = ['A', 'B', 'C', 'D', 'E', 'F']
@@ -11,7 +12,7 @@ export const lines = lineNames.map((id, index) => ({
   x: index % 2 ? 44 : -44,
   z: (Math.floor(index / 2) - 1) * linePitch,
 }))
-export const rowZ = (stage: number) => -19 + stage * 11
+export const rowZ = (stage: number) => -20 + stage * 10.5
 export const machines = lines.flatMap((line) =>
   Array.from({ length: perLine }, (_, offset) => {
     const stage = Math.floor(offset / perStage)
@@ -23,22 +24,103 @@ export const machines = lines.flatMap((line) =>
       line,
       stage,
       process: processes[stage],
-      x: line.x + (col - 5.5) * 6.35 + (col < 6 ? -3.4 : 3.4),
+      x: line.x + (col - (perStage - 1) / 2) * machinePitch + (col < perStage / 2 ? -2.6 : 2.6),
       z: line.z + rowZ(stage),
     }
   }),
 )
 export type Machine = (typeof machines)[number]
-export const arms = lines.flatMap((line) =>
-  processes.map((_, stage) => ({ x: line.x, z: line.z + rowZ(stage) + 0.7 })),
+// 满负荷按瓶颈工序每台 48 秒一件估算。固定单元独立承担换件，轨道始终在本组机床正前方。
+export const taktSeconds = 48
+export const palletSize = 12
+export const armService = 10
+export const railSpeed = 2.5
+// smoothstep 峰速是均速的 1.5 倍。加一台机床须同时计入多一次换件及一个往返机距。
+const extraTravelTime = (2 * machinePitch * 1.5) / railSpeed
+const maxCoverage = Math.floor((taktSeconds + extraTravelTime) / (armService + extraTravelTime))
+// 每排左右各半，取不跨越中间通道且能均分半排的最大组长。
+export const machineGroup =
+  Array.from({ length: perStage / 2 }, (_, i) => perStage / 2 - i).find(
+    (n) => n <= maxCoverage && (perStage / 2) % n === 0,
+  ) ?? 1
+export const railDistance = 4.35
+export const conveyorDistance = 6.6
+export const arms = machines
+  .filter((m) => m.index % machineGroup === 0)
+  .map((first) => {
+    const served = machines.slice(first.index, first.index + machineGroup)
+    const left = served[0].x - 0.42
+    const right = served[served.length - 1].x - 0.42
+    return {
+      x: (left + right) / 2,
+      z: first.z + railDistance,
+      left,
+      right,
+      served,
+      line: first.line,
+      stage: first.stage,
+    }
+  })
+export type Arm = (typeof arms)[number]
+
+// 每组从左到右服务三台，再空移回首台。三次平滑移动的峰值速度均不超过轨道速度。
+export function railPose(arm: Arm, time: number) {
+  const cycle = (time + arm.served[0].index * 1.3) % taktSeconds
+  const travel = taktSeconds - armService * arm.served.length
+  let start = 0
+  for (const [index, machine] of arm.served.entries()) {
+    const next = arm.served[(index + 1) % arm.served.length]
+    const duration =
+      arm.right === arm.left
+        ? travel
+        : (travel * Math.abs(next.x - machine.x)) / (2 * (arm.right - arm.left))
+    const end = start + armService + duration
+    if (cycle <= end) {
+      const p = Math.max(0, (cycle - start - armService) / duration)
+      const x = machine.x - 0.42 + (next.x - machine.x) * p * p * (3 - 2 * p)
+      return { x, phase: Math.min(cycle - start, armService) }
+    }
+    start = end
+  }
+  return { x: arm.left, phase: 0 }
+}
+
+// 装托区按不超过 85% 的目标利用率配置；3 条支路各有独立装托台和道路接驳点。
+export const packSeconds = 10
+export const palletInterval = (taktSeconds * palletSize) / perStage
+export const packersPerLine = Math.ceil((packSeconds * palletSize) / (palletInterval * 0.85))
+export const stationPeriod = palletInterval * packersPerLine
+export const packers = lines.flatMap((line) =>
+  Array.from({ length: packersPerLine }, (_, bay) => ({
+    line,
+    bay,
+    id: line.id + (bay + 1),
+    index: line.index * packersPerLine + bay,
+    x: line.x + (bay - (packersPerLine - 1) / 2) * (72 / packersPerLine),
+    z: line.z + 10.7,
+    // 两线交替放行，同一环路内的各个接驳点错峰出托。
+    offset: ((2 * bay + (line.index % 2)) * palletInterval) / 2 + line.route * 8,
+  })),
 )
-export const packers = lines.map((line) => ({ x: line.x, z: line.z + 10.7 }))
 
 export const halfRoad = 83
 export const laneWidth = 6
 export const circuit = 4 * halfRoad + 2 * laneWidth
 export const depot = 3 * halfRoad + laneWidth
-export const pickup = (line: number) => lines[line].x + halfRoad
+export const pickup = (station: number) => packers[station].x + halfRoad
+export const vehicleSpeed = 2.4
+export const dwellSeconds = 4
+export const spacing = 7.5
+export const circuitSeconds = circuit / vehicleSpeed + 2 * dwellSeconds
+export const routes = Array.from(new Set(lines.map((line) => line.route)))
+// 一托预留一圈的行驶与装卸时间，按 80% 目标负载向上取整。所有车辆初始均布，单向行驶且不超车。
+export const fleet = routes.flatMap((route) => {
+  const linesOnRoute = lines.filter((line) => line.route === route).length
+  const demand = linesOnRoute / palletInterval
+  const count = Math.ceil((circuitSeconds * demand) / 0.8)
+  if (circuit / count < spacing) throw new Error('环路容量不足，需拆分物流路线')
+  return Array.from({ length: count }, (_, i) => ({ route, position: ((i + 0.35) * circuit) / count }))
+})
 export const forward = (from: number, to: number) => (to - from + circuit) % circuit
 // 环路以左上角为里程零点。顺序经过两线取货点、东侧转弯和南侧中转库。
 export function roadPoint(route: number, s: number) {

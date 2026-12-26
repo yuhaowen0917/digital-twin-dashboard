@@ -1,7 +1,7 @@
 import { ref, shallowRef, triggerRef, onMounted, onUnmounted } from 'vue'
 import { Factory } from './simulation'
 import { createView, loadHall, release, type View } from './view'
-import { lines, arms } from './layout'
+import { lines, arms, packersPerLine, processes, perStage, machineGroup } from './layout'
 
 export function useFactory() {
   // 场景每帧读取仿真对象，面板只需每 250 毫秒更新。避免对几何体和设备表做深层代理。
@@ -41,12 +41,13 @@ export function useFactory() {
   }
   function changeShot() {
     shot++
-    const line = Math.floor(shot / 5) % lines.length
+    const line = Math.floor(shot / 6) % lines.length
     const car = model.value.dispatch.cars.findIndex((c) => c.phase === '运输')
     const shots: View[] = [
       { kind: 'all', index: 0 },
       { kind: 'line', index: line },
-      { kind: 'robot', index: arms.length + line },
+      { kind: 'robot', index: (line * processes.length * perStage) / machineGroup },
+      { kind: 'robot', index: arms.length + line * packersPerLine },
       { kind: 'car', index: car < 0 ? line : car },
       { kind: 'machine', index: model.value.active[0]?.machine ?? 0 },
     ]

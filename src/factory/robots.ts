@@ -3,11 +3,13 @@ import type { GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js'
 
 // GLB 带关键帧，车间里同一型号有多台。只对母版求一次姿态序列，运行时按相位
 // 读取关节矩阵。绘制批次与零件种类相关，不随重复摆放的机器人数量相乘。
-export function robotMotion(
+export function robotMotion<Station extends { x: number; z: number }>(
   parent: T.Group,
   model: GLTF,
-  stations: { x: number; z: number }[],
+  stations: Station[],
   scale: number,
+  pose: (station: Station, time: number) => { x: number; phase: number },
+  proxy: T.InstancedMesh,
 ) {
   const source = model.scene
   const clip = model.animations[0]
@@ -41,16 +43,21 @@ export function robotMotion(
   const world = new T.Matrix4()
   let previous = -1
   return (time: number) => {
-    const frame = Math.floor(time * fps) % count
+    const frame = Math.floor(time * fps)
     if (frame === previous) return
     previous = frame
     bases.forEach((base, i) => {
-      const sample = (frame + 37 * i) % count
+      const { x, phase } = pose(stations[i], time)
+      base.setPosition(x, 0.12, stations[i].z)
+      // 拾取代理和关节实例使用同一条地轨，确保移动后点选仍对应正确的机器人。
+      proxy.setMatrixAt(i, base)
+      const sample = Math.min(count - 1, Math.floor(phase * fps))
       batches.forEach((batch, j) => {
         local.fromArray(poses, (sample * parts.length + j) * 16)
         batch.setMatrixAt(i, world.multiplyMatrices(base, local))
       })
     })
+    proxy.boundingSphere = null
     for (const batch of batches) batch.instanceMatrix.needsUpdate = true
   }
 }

@@ -3,7 +3,20 @@ import { robotMotion } from './robots'
 import { nameplates } from './signage'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
-import { arms, lines, machines, roadPoint, circuit, halfRoad, laneWidth, packers } from './layout'
+import {
+  arms,
+  lines,
+  machines,
+  roadPoint,
+  circuit,
+  halfRoad,
+  laneWidth,
+  packers,
+  railPose,
+  stationPeriod,
+  palletSize,
+  routes,
+} from './layout'
 import { location, type Factory, type Signal } from './simulation'
 
 export type View = { kind: 'all' | 'top' | 'line' | 'machine' | 'car' | 'robot'; index: number }
@@ -34,8 +47,25 @@ export async function loadHall() {
   const [hall, arm, human] = await Promise.all(
     ['factory', 'robot-arm', 'humanoid'].map((name) => loader.loadAsync('/models/' + name + '.glb')),
   )
-  const moveArms = robotMotion(hall.scene, arm, arms, 1.37)
-  const moveHumans = robotMotion(hall.scene, human, packers, 1.35)
+  const moveArms = robotMotion(
+    hall.scene,
+    arm,
+    arms,
+    1.12,
+    railPose,
+    hall.scene.getObjectByName('Arms') as T.InstancedMesh,
+  )
+  const moveHumans = robotMotion(
+    hall.scene,
+    human,
+    packers,
+    1.35,
+    (station, time) => ({
+      x: station.x,
+      phase: (time + stationPeriod - station.offset) % (stationPeriod / palletSize),
+    }),
+    hall.scene.getObjectByName('Packers') as T.InstancedMesh,
+  )
   return { root: hall.scene, moveArms, moveHumans }
 }
 export function release(root: T.Object3D) {
@@ -203,11 +233,11 @@ export function createView(
   const pulse = new T.InstancedMesh(
     new T.PlaneGeometry(1, 1),
     new T.MeshBasicMaterial({ color: 0x8efaff }),
-    3 * 26,
+    routes.length * 26,
   )
   pulse.frustumCulled = false
   scene.add(pulse)
-  for (let route = 0; route < 3; route++) {
+  for (const route of routes) {
     const { z } = roadPoint(route, 0)
     for (const side of [-1, 1]) {
       const lane = new T.Mesh(new T.PlaneGeometry(halfRoad * 2, 0.17), strip)
@@ -312,9 +342,9 @@ export function createView(
     if (kind === 'robot') {
       const human = index >= arms.length
       const p = human ? packers[index - arms.length] : arms[index]
-      target.set(p.x, 2, p.z + (human ? 1 : 0))
-      eye.set(-99, 141, 310)
-      zoom = human ? 20 : 14
+      target.set(human ? p.x : railPose(arms[index], t).x, 2, p.z + (human ? 1 : 0))
+      eye.set(-99, human ? 141 : 215, 310)
+      zoom = human ? 20 : 13
     }
     if (kind === 'car') {
       const p = location(factory.dispatch.cars[index])

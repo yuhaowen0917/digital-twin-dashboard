@@ -1,4 +1,21 @@
-import { circuit, depot, forward, lines, machines, perLine, pickup, roadPoint } from './layout'
+import {
+  circuit,
+  depot,
+  forward,
+  lines,
+  machines,
+  perLine,
+  pickup,
+  roadPoint,
+  packers,
+  fleet,
+  routes,
+  vehicleSpeed,
+  dwellSeconds,
+  stationPeriod,
+  palletInterval,
+  spacing,
+} from './layout'
 
 export type Signal = 'green' | 'amber' | 'red'
 export type Alarm = {
@@ -10,7 +27,7 @@ export type Alarm = {
   ack: boolean
   end?: number
 }
-type Task = { id: number; line: number; manual: boolean }
+type Task = { id: number; station: number; manual: boolean }
 type Phase = '巡航' | '取货' | '装托' | '运输' | '卸货'
 export type Vehicle = {
   id: string
@@ -24,15 +41,14 @@ export type Vehicle = {
 }
 
 const step = 0.05
-const spacing = 7.5
+
 const faults = ['主轴驱动故障', '夹具锁紧异常', '刀库换刀超时']
 const warnings = ['刀具寿命预警', '冷却液液位偏低', '排屑器负载偏高']
 
 function newCar(index: number): Vehicle {
   return {
-    id: 'AGV-0' + (index + 1),
-    route: Math.floor(index / 2),
-    position: index % 2 ? 100 : 12,
+    id: 'AGV-' + String(index + 1).padStart(2, '0'),
+    ...fleet[index],
     phase: '巡航',
     dwell: 0,
     task: null,
@@ -46,22 +62,53 @@ export function location(car: Vehicle) {
 }
 
 export class Dispatch {
-  cars = lines.map((line) => newCar(line.index))
+  readonly cars = fleet.map((_, index) => newCar(index))
   queue: Task[] = []
   private serial = 0
-  // 同一取货位只保留一个排队任务。车上已接走的托盘不占用下一批任务。
-  enqueue(line: number, manual = false) {
-    if (!lines[line] || this.queue.some((job) => job.line === line)) return false
-    this.queue.push({ line, manual, id: ++this.serial })
+  private readonly before = new Float64Array(fleet.length)
+  private readonly ahead: number[] = []
+
+  constructor() {
+    // 环路禁止超车，初始里程的循环顺序就是整个运行期的前车关系，跨越零点也成立。
+    for (const route of routes) {
+      const order = this.cars
+        .map((car, i) => ({ car, i }))
+        .filter(({ car }) => car.route === route)
+        .sort((a, b) => a.car.position - b.car.position)
+      order.forEach(({ i }, j) => (this.ahead[i] = order[(j + 1) % order.length].i))
+    }
+  }
+  enqueue(station: number, manual = false) {
+    if (!packers[station]) return false
+    // 自动出托必须逐单入账；只有手工重复提交才合并。
+    if (manual && this.queue.some((job) => job.station === station && job.manual)) return false
+    this.queue.push({ station, manual, id: ++this.serial })
     this.assign()
     return true
   }
+  requestPallets(time: number) {
+    for (const station of packers) {
+      if ((time - station.offset) % stationPeriod === 0) this.enqueue(station.index)
+    }
+  }
   private assign() {
     this.queue = this.queue.filter((job) => {
-      const available = this.cars.filter((c) => !c.task && c.route === lines[job.line].route)
+      const route = packers[job.station].line.route
+      // 同一个接驳点只能有一辆车前往取货，前一车取完离开后下一车才能进位。
+      if (
+        this.cars.some(
+          (c) => c.task?.station === job.station && (c.phase === '取货' || c.phase === '装托'),
+        )
+      )
+        return true
+      const available = this.cars.filter((c) => !c.task && c.route === route)
       if (!available.length) return true
-      const distance = (c: Vehicle) => forward(c.position, pickup(job.line))
-      const car = available.sort((a, b) => distance(a) - distance(b))[0]
+      const eta = (c: Vehicle) => forward(c.position, pickup(job.station)) / vehicleSpeed
+      // 最多容许迟到一个环路出托间隔，在此范围内兼顾班内已完成的搬运量。
+      const fastest = Math.min(...available.map(eta))
+      const candidates = available.filter((c) => eta(c) <= fastest + palletInterval / 2)
+      const score = (c: Vehicle) => eta(c) + c.completed * dwellSeconds
+      const car = candidates.sort((a, b) => score(a) - score(b))[0]
       car.task = job
       car.phase = '取货'
       return false
@@ -77,8 +124,9 @@ export class Dispatch {
     }
   }
   advance() {
-    // 每环恰好两台车。先快照两车里程再更新，避免遍历顺序影响让行判定。
-    const before = this.cars.map((car) => car.position)
+    // 同步读取步首里程，防止数组中靠后的车错误利用本步刚腾出的空间。
+    const before = this.before
+    this.cars.forEach((car, i) => (before[i] = car.position))
     for (const [i, car] of this.cars.entries()) {
       car.yielding = false
       if (car.phase === '装托' || car.phase === '卸货') {
@@ -86,17 +134,17 @@ export class Dispatch {
         if (car.dwell <= 0) this.unloadOrDepart(car)
         continue
       }
-      const other = i % 2 === 0 ? i + 1 : i - 1
-      const allowed = Math.max(0, forward(before[i], before[other]) - spacing)
+      const other = this.ahead[i]
+      const allowed = other === i ? Infinity : Math.max(0, forward(before[i], before[other]) - spacing)
       const remaining = car.task
-        ? forward(car.position, car.phase === '取货' ? pickup(car.task.line) : depot)
+        ? forward(car.position, car.phase === '取货' ? pickup(car.task.station) : depot)
         : Infinity
-      const travel = Math.min(remaining, (car.task ? 4.2 : 3.2) * step)
+      const travel = Math.min(remaining, vehicleSpeed * step)
       car.yielding = allowed < travel
       car.position = (car.position + Math.min(travel, allowed)) % circuit
       if (!car.yielding && remaining <= travel) {
         car.phase = car.phase === '取货' ? '装托' : '卸货'
-        car.dwell = 4
+        car.dwell = dwellSeconds
       }
     }
     if (this.queue.length) this.assign()
@@ -116,14 +164,13 @@ export class Factory {
   totals = { green: 0, amber: 0, red: 0 }
 
   constructor() {
-    // 先推进物流，打开大屏即能看到在途托盘。告警时间仍从模拟班次计算。
-    for (const line of lines) {
-      this.dispatch.enqueue(line.index)
-      if (line.index % 2 === 1) {
-        // 每组环路错开 14 秒投入运行。
-        for (let tick = 0; tick < 14 / step; tick++) this.dispatch.advance()
-      }
+    // 用两轮错峰出托预热车队。班次交付量只计入开屏后完成的卸货。
+    for (let t = -2 * stationPeriod; t < 0; t++) {
+      this.dispatch.requestPallets(t)
+      for (let tick = 0; tick < 1 / step; tick++) this.dispatch.advance()
     }
+    this.dispatch.cars.forEach((car) => (car.completed = 0))
+    this.dispatch.requestPallets(0)
     this.updateMachines()
   }
 
@@ -136,9 +183,7 @@ export class Factory {
       if (this.ticks % (1 / step) === 0) {
         this.seconds = this.ticks * step
         this.updateMachines()
-        for (const line of lines) {
-          if ((this.seconds + line.index * 8) % 112 === 0) this.dispatch.enqueue(line.index)
-        }
+        this.dispatch.requestPallets(this.seconds)
       }
     }
   }

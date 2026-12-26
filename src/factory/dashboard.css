@@ -175,15 +175,13 @@
 .signal-row + .signal-row {
   margin-top: 1.05vh;
 }
-.factory .lines > button,
-.fleet-panel > button {
+.factory .lines > button {
   margin: 0 var(--in);
   flex: 1;
   justify-content: space-between;
   white-space: nowrap;
 }
 .factory .lines > button + button,
-.fleet-panel > button + button,
 .factory .alarm + .alarm {
   border-top: var(--rule);
 }
@@ -280,14 +278,61 @@
   margin: auto;
   color: var(--dim);
 }
-.fleet-panel > button {
-  font-size: 0.88em;
+.routes {
+  display: flex;
+  gap: 0.4em;
+  padding: 0.62em var(--in) 0.25em;
 }
-.fleet-panel > button span {
-  color: #adc1d9;
+.routes button {
+  flex: 1;
+  justify-content: center;
+  color: var(--dim);
+  border: 1px solid transparent;
+  font-size: 0.86em;
+  padding: 0.22em 0;
 }
-.fleet-panel b {
+.routes button.active {
+  color: var(--aqua);
+  background: #104059;
+  border: 1px solid #21607d;
+  border-radius: 4px;
+}
+.fleet-list {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-rows: minmax(2.7em, 1fr);
+  padding: 0.4em var(--in) 0.8em;
+  gap: 0.42em;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.fleet-list button {
+  line-height: 1.25;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  text-align: left;
+  gap: 0;
+  align-content: center;
+  font-size: 0.83em;
+  background: #122a41;
+  border: 1px solid #213d55;
+  border-radius: 4px;
+  padding: 0 0.63em;
+}
+.fleet-list button:hover,
+.fleet-list button.chosen {
+  border-color: var(--aqua);
+}
+.fleet-list small {
+  grid-column: 1/3;
+  grid-row: 2;
+  font-size: 0.94em;
+}
+.fleet-list b {
   font-weight: 500;
+  text-align: right;
 }
 .factory .pair,
 .factory .details label {
@@ -343,8 +388,7 @@
   .factory .alarm {
     font-size: 0.86em;
   }
-  .factory .lines > button,
-  .fleet-panel > button {
+  .factory .lines > button {
     margin: 0 9px;
   }
   .factory .health {
