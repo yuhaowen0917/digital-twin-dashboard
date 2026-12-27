@@ -166,10 +166,63 @@ await save('humanoid', human, [motion(human, 120, (t) => poseHuman(t % 10, Math.
 poseHuman(4.5)
 populate('Packers', human, packers, 1.35)
 const truck = new T.Group()
-vehicleBody(truck)
-await save('agv', truck)
+const deck = new T.Group(),
+  wheel = new T.Group()
+vehicleBody(truck, deck, wheel)
+const agv = new T.Group()
+agv.add(truck, deck)
+const wheelOffsets = [-1, 1].flatMap((s) => [-1, 1].map((t) => ({ x: s * 0.69, y: 0.18, z: t * 0.72 })))
+for (const { x, y, z } of wheelOffsets) {
+  const clone = wheel.clone()
+  clone.position.set(x, y, z)
+  agv.add(clone)
+}
+await save('agv', agv)
 const cars = fleet.map((car) => roadPoint(car.route, car.position))
 populate('Vehicles', truck, cars, 1.85)
+populate('LiftDeck', deck, cars, 1.85)
+populate(
+  'DriveWheels',
+  wheel,
+  cars.flatMap((p) =>
+    wheelOffsets.map((o) => ({ x: p.x + 1.85 * o.x, y: 1.85 * o.y, z: p.z + 1.85 * o.z })),
+  ),
+  1.85,
+)
+// 各工序的近景附件单独合批。远景不提交细小螺栓和接线管的三角面。
+for (const stage of [0, 1, 2]) {
+  const g = new T.Group()
+  const trim = [0xf18b39, 0x26a6c4, 0x567cec][stage]
+  box(g, trim, 0, 3.48, 1.72, 5.14, 0.09, 0.05)
+  for (let i = 0; i < 2; i++)
+    cyl(g, i ? cyan : yellow, 1.76 + 0.18 * i, 1.15, 1.851, 0.058, 0.12).rotation.x = Math.PI / 2
+  for (const side of [-1, 1]) {
+    for (let j = 0; j < 8; j++) box(g, steel, side * 2.645, 2.44 + j * 0.082, -0.18, 0.04, 0.036, 1.56)
+    for (let j = 0; j < 4; j++) cyl(g, dark, side * 1.76, 3.59, -1 + j * 0.61, 0.048, 0.08)
+  }
+  if (stage === 0) {
+    for (let i = 0; i < 6; i++)
+      cyl(g, steel, -1.47 + i * 0.24, 3.81, 0, 0.322, 0.043).rotation.z = Math.PI / 2
+  } else if (stage === 1) {
+    for (let i = 0; i < 10; i++)
+      cyl(
+        g,
+        dark,
+        -0.59 + 0.8 * Math.cos((i * Math.PI) / 5),
+        4.18,
+        0.8 * Math.sin((i * Math.PI) / 5),
+        0.063,
+        0.05,
+      )
+  } else {
+    for (let j = 0; j < 5; j++) box(g, steel, -1 + j * 0.26, 4.46, -0.24, 0.092, 0.05, 1.15)
+  }
+  populate(
+    'Tooling' + stage,
+    g,
+    machines.filter((m) => m.stage === stage),
+  )
+}
 const pallet = new T.Group()
 box(pallet, steel, 0, 0.11, 0, 2.03, 0.22, 1.53)
 for (let i = 0; i < 12; i++)

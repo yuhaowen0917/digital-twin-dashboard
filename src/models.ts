@@ -182,6 +182,10 @@ export function arm(p: Parent, x: number, z: number, transfer = false) {
   cyl(g, black, 0, 0.12, 0, 0.64, 0.24)
   cyl(g, orange, 0, 0.44, 0, 0.51, 0.44)
   cyl(g, dark, 0, 0.72, 0, 0.41, 0.15)
+  for (let i = 0; i < 8; i++) {
+    const angle = (i * pi) / 4
+    cyl(g, steel, 0.565 * Math.cos(angle), 0.26, 0.565 * Math.sin(angle), 0.043, 0.07)
+  }
   const pivot = group(g, 0, 0.8, 0)
   const joints = [0, 1, 2].map((i) => {
     const joint = group(pivot)
@@ -191,6 +195,7 @@ export function arm(p: Parent, x: number, z: number, transfer = false) {
     cyl(joint, steel, 0, 0, 0, r * 0.4, r * 2.13).rotation.z = pi / 2
     return joint
   })
+  for (const joint of joints) bake(joint)
   const lower = box(pivot, orange, 0, 0, 0, 0.51, 1, 0.57, 0.09)
   const upper = box(pivot, orange, 0, 0, 0, 0.4, 1, 0.43, 0.08)
   const pipe = cyl(pivot, black, 0, 0, 0, 0.066, 1)
@@ -289,6 +294,12 @@ export function humanoid(parent: Parent, factory = false) {
   box(head, white, 0, 0, 0, 0.66, 0.69, 0.59, 0.19)
   box(head, black, 0, 0, 0.19, 0.62, 0.34, 0.35, 0.115)
   box(head, cyan, 0, 0, 0.37, 0.39, 0.045, 0.02)
+  for (const s of [-1, 1]) {
+    cyl(head, steel, s * 0.147, 0, 0.374, 0.067, 0.024).rotation.x = pi / 2
+    cyl(head, black, s * 0.147, 0, 0.39, 0.05, 0.02).rotation.x = pi / 2
+    cyl(head, cyan, s * 0.147, 0, 0.401, 0.025, 0.008).rotation.x = pi / 2
+  }
+  bake(head)
   const hands = [1, -1].map((s) => {
     const shoulder = v(s * 0.59, 2.32, 0)
     const elbow = cyl(g, black, 0, 0, 0, 0.16, 0.3)
@@ -352,22 +363,36 @@ export function humanoid(parent: Parent, factory = false) {
     })
   }
 }
-export function vehicleBody(p: Parent) {
+export function vehicleBody(p: Parent, deckParent?: Parent, wheelParent?: Parent) {
   const g = group(p)
   box(g, black, 0, 0.24, 0, 2.23, 0.38, 1.57, 0.14)
   box(g, orange, 0, 0.48, 0, 2.28, 0.35, 1.59, 0.1)
   box(g, dark, 0, 0.71, 0, 2.06, 0.16, 1.42, 0.05)
-  box(g, black, 0, 0.8, 0, 1.78, 0.035, 1.05)
-  for (let j = -3; j <= 3; j++) box(g, steel, j * 0.24, 0.832, 0, 0.125, 0.055, 0.97, 0.018)
+  const deck = deckParent ?? g
+  box(deck, black, 0, 0.79, 0, 1.78, 0.08, 1.05)
+  for (let j = -3; j <= 3; j++) box(deck, steel, j * 0.24, 0.832, 0, 0.125, 0.055, 0.97, 0.018)
   box(g, black, 0, 0.42, 0.8, 0.87, 0.19, 0.04, 0.025)
   for (let j = -2; j <= 2; j++) box(g, steel, j * 0.145, 0.42, 0.828, 0.045, 0.116, 0.02)
   for (const s of [-1, 1]) {
+    cyl(g, black, s * 1.02, 0.65, 0, 0.13, 0.16)
+    cyl(g, cyan, s * 1.02, 0.695, 0, 0.135, 0.023)
     box(g, cyan, s * 1.165, 0.46, 0, 0.035, 0.06, 0.54)
     for (const side of [-1, 1]) {
       cyl(g, dark, s * 0.91, 0.69, side * 0.59, 0.118, 0.08)
       cyl(g, yellow, s * 0.91, 0.745, side * 0.59, 0.075, 0.06)
-      cyl(g, black, s * 0.69, 0.18, side * 0.72, 0.176, 0.15).rotation.x = pi / 2
-      cyl(g, steel, s * 0.69, 0.18, side * 0.72, 0.09, 0.162).rotation.x = pi / 2
+      if (!wheelParent || (s === 1 && side === 1)) {
+        const wheel = group(
+          wheelParent ?? g,
+          wheelParent ? 0 : s * 0.69,
+          wheelParent ? 0 : 0.18,
+          wheelParent ? 0 : side * 0.72,
+        )
+        cyl(wheel, black, 0, 0, 0, 0.176, 0.15).rotation.x = pi / 2
+        cyl(wheel, steel, 0, 0, 0, 0.109, 0.17).rotation.x = pi / 2
+        cyl(wheel, dark, 0, 0, 0, 0.053, 0.184).rotation.x = pi / 2
+        for (let j = 0; j < 3; j++)
+          box(wheel, white, 0, 0, 0, 0.18, 0.017, 0.176).rotation.z = (j * pi) / 3
+      }
     }
     box(g, cyan, s * 0.73, 0.46, 0.8, 0.47, 0.07, 0.02)
     box(g, black, s * 1.14, 0.43, 0, 0.04, 0.28, 0.68)

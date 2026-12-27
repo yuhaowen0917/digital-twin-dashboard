@@ -217,6 +217,14 @@ export function createView(
   const compounds = instances('Compounds')
   compounds.visible = humans.visible = industrial.visible = false
   const vehicles = instances('Vehicles')
+  const tooling = [0, 1, 2].map((stage) => instances('Tooling' + stage))
+  const wheels = instances('DriveWheels'),
+    deck = instances('LiftDeck')
+  const offsets = [-1, 1].flatMap((s) =>
+    [-1, 1].map((t) => new T.Matrix4().makeTranslation(s * 0.69, 0.18, t * 0.72)),
+  )
+  const roll = new T.Matrix4(),
+    chassis = new T.Matrix4()
   const trucks = instances('Forklifts')
   const forks = instances('ForkCarriages')
   const masts = instances('ForkMasts')
@@ -372,7 +380,7 @@ export function createView(
   const unit = v(1.85, 1.85, 1.85)
   const streak = v(2.4, 0.33, 1)
   // 装货后车辆与托盘共享世界坐标，不同环路共享一个车辆绘制批次。
-  for (const batch of [vehicles, loads]) {
+  for (const batch of [vehicles, loads, wheels, deck]) {
     batch.instanceMatrix.setUsage(T.DynamicDrawUsage)
     batch.frustumCulled = false
   }
@@ -521,21 +529,43 @@ export function createView(
     }
     pulse.instanceMatrix.needsUpdate = true
     moveStorage()
+    for (const mesh of tooling) mesh.visible = camera.zoom >= 3
     factory.dispatch.cars.forEach((car, i) => {
       const { x, z } = location(car)
       trackers.setMatrixAt(i, matrix.compose(v(x, 0.22, z), rotation, v(1, 1, 1)))
-      matrix.makeRotationY(heading(car.position)).scale(unit)
-      vehicles.setMatrixAt(i, matrix.setPosition(x, 0.16, z))
-      // 取货途中托盘停在接驳辊台，装卸期间连续平移与升降。
+      const yaw = heading(car.position)
+      chassis.makeRotationY(yaw).scale(unit).setPosition(x, 0.16, z)
+      vehicles.setMatrixAt(i, chassis)
+      // 以累计行程计算轮轴相位，停车不空转，跨环路零点时也不反转。
+      roll.makeRotationZ(-car.distance / (0.176 * unit.x))
+      offsets.forEach((local, j) =>
+        wheels.setMatrixAt(i * 4 + j, matrix.multiplyMatrices(chassis, local).multiply(roll)),
+      )
+      const u = 1 - car.dwell / dwellSeconds
+      const lift =
+        car.phase === '装托'
+          ? T.MathUtils.smoothstep(u, 0.7, 1)
+          : car.phase === '运输'
+            ? 1
+            : car.phase === '卸货'
+              ? 1 - T.MathUtils.smoothstep(u, 0, 0.3)
+              : 0
+      const height = 1.75 + 0.18 * lift
+      deck.setMatrixAt(i, matrix.copy(chassis).setPosition(x, 0.16 + 0.18 * lift, z))
       if (!car.task) return
       const station = packers[car.task.station]
-      const u = T.MathUtils.smoothstep(1 - car.dwell / dwellSeconds, 0, 1)
       const cargo = car.task.pallet
       if (car.phase === '取货') showPallet(cargo, station.x, 1.58, station.z + 3.94)
-      else if (car.phase === '装托') showPallet(cargo, x, 1.58 + u * 0.18, z - 2.36 * (1 - u))
-      else if (car.phase === '卸货') showPallet(cargo, x, 1.76 - u * 0.1, z + 3.35 * u, Math.PI)
-      else showPallet(cargo, x, 1.76, z, heading(car.position))
+      else if (car.phase === '装托') {
+        const f = T.MathUtils.smoothstep(u, 0, 0.7)
+        showPallet(cargo, x, height - 0.17 * (1 - f), z - 2.36 * (1 - f))
+      } else if (car.phase === '卸货') {
+        const f = T.MathUtils.smoothstep(u, 0.3, 1)
+        showPallet(cargo, x, height - 0.09 * f, z + 3.35 * f, Math.PI)
+      } else showPallet(cargo, x, height, z, yaw)
     })
+    wheels.instanceMatrix.needsUpdate = deck.instanceMatrix.needsUpdate = true
+    wheels.boundingSphere = deck.boundingSphere = null
     vehicles.instanceMatrix.needsUpdate = loads.instanceMatrix.needsUpdate = true
     trackers.instanceMatrix.needsUpdate = true
     assets.moveArms(t)
@@ -692,6 +722,8 @@ export function createView(
         instances('WindowLeft'),
         instances('WindowRight'),
         vehicles,
+        wheels,
+        deck,
         industrial,
         humans,
         compounds,
@@ -700,6 +732,13 @@ export function createView(
       false,
     )[0]
     if (hit?.instanceId === undefined) return
+    if (hit.object === wheels || hit.object === deck) {
+      onSelect({
+        kind: 'car',
+        index: hit.object === deck ? hit.instanceId : Math.floor(hit.instanceId / 4),
+      })
+      return
+    }
     if (hit.object === compounds) {
       onSelect({ kind: 'compound', index: hit.instanceId })
       return

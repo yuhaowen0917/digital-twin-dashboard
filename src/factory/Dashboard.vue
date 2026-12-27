@@ -178,7 +178,11 @@ const doorStatus = computed(() => {
 })
 const workpiece = computed(() => {
   const tool = selected.value && model.value.production.tools[selected.value.index]
-  const p = tool?.current ?? tool?.incoming
+  const subject = tracked.value
+  const p =
+    subject && (subject === tool?.current || subject === tool?.incoming)
+      ? subject
+      : (tool?.current ?? tool?.incoming)
   return p ? partName(p) : '待料'
 })
 const currentAlarm = computed(() => model.value.active.find((a) => a.machine === selected.value?.index))

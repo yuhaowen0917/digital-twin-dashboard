@@ -39,6 +39,9 @@ export async function warehouse(populate, save) {
     box(body, cyan, s * 0.905, 0.84, -0.09, 0.023, 0.045, 1.46)
     box(body, black, s * 0.72, 1.93, -1.38, 0.18, 3.55, 0.2)
     cyl(body, steel, s * 0.45, 1.75, -1.35, 0.084, 2.88)
+    for (let k = 0; k < 22; k++)
+      box(mast, k % 2 ? steel : black, s * 0.42, 0.52 + k * 0.136, -1.54, 0.085, 0.13, 0.09)
+    cyl(mast, dark, s * 0.42, 3.39, -1.54, 0.13, 0.08).rotation.z = Math.PI / 2
     box(mast, steel, s * 0.55, 1.98, -1.53, 0.13, 3.18, 0.13)
     box(lift, black, s * 0.62, 0.47, -1.69, 0.19, 1.19, 0.16)
     box(lift, steel, s * 0.62, -0.055, -2.85, 0.19, 0.11, 2.34)

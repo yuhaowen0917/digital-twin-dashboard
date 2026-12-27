@@ -35,6 +35,7 @@ type Phase = '巡航' | '取货' | '装托' | '运输' | '卸货'
 export type Vehicle = {
   id: string
   route: number
+  distance: number
   position: number
   phase: Phase
   dwell: number
@@ -55,6 +56,7 @@ function newCar(index: number): Vehicle {
   return {
     id: 'AGV-' + String(index + 1).padStart(2, '0'),
     ...fleet[index],
+    distance: 0,
     phase: '巡航',
     dwell: 0,
     task: null,
@@ -159,6 +161,7 @@ export class Dispatch {
       car.yielding = allowed < travel
       const moved = Math.min(travel, allowed)
       car.speed = moved / step
+      car.distance += moved
       car.position = (car.position + moved) % circuit
       // 低电量车不再接新单，沿回程道经过感应段时补电。
       car.charging = onCharger(car.position) && car.battery < 95
