@@ -1,4 +1,4 @@
-import { locatePart, tourShot } from './tracking'
+import { locatePart } from './tracking'
 import { expect, it } from 'vitest'
 import {
   circuit,
@@ -213,7 +213,7 @@ it('recharges on the return lane before accepting more work', () => {
   expect(car.charging).toBe(true)
   expect(car.battery).toBeGreaterThan(12)
 })
-it('follows one workpiece to a confirmed warehouse receipt and checks all tour shots', () => {
+it('follows one workpiece to a confirmed warehouse receipt', () => {
   const f = new Factory()
   const part = f.production.tools[0].current ?? f.production.tools[0].incoming!
   const visited = new Set<string>()
@@ -228,12 +228,6 @@ it('follows one workpiece to a confirmed warehouse receipt and checks all tour s
   )
   expect(part.warehouse).toBe(0)
   expect(part.path.map((index) => machines[index].process)).toEqual(['车削', '铣削', '钻孔'])
-  for (let i = 0; i < 54; i++) {
-    const view = tourShot(f, i, false)
-    expect(view.index).toBeGreaterThanOrEqual(0)
-    if (i % 9 === 5) expect(view).toEqual({ kind: 'compound', index: Math.floor(i / 9) })
-    if (i % 9 === 8) expect(view.kind).toBe('forklift')
-  }
   expect(f.production.lastReject?.warehouse).toBeUndefined()
   expect(locatePart(f, f.production.lastReject!).label).toContain('隔离')
 })

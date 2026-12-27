@@ -540,3 +540,19 @@
   opacity: 0.5;
   cursor: default;
 }
+.factory .tour-mode {
+  font: inherit;
+  padding: 0.34em 0.65em;
+  color: #86f5ff;
+  background: #0a293f;
+  border: 1px solid #28647d;
+  border-radius: 5px;
+}
+.factory .shot {
+  width: max-content;
+  max-width: 94%;
+  text-align: center;
+  font-size: clamp(14px, 1.14vw, 32px);
+  pointer-events: none;
+  background: linear-gradient(90deg, #06182811, #061828ee 12%, #061828ee 88%, #06182811);
+}

@@ -566,7 +566,9 @@ export function createView(
   const origin = v(0, 0, hallCenter)
   const offset = v(64, 212, 240)
   camera.position.copy(offset)
+  let shotAge = 0
   function focus(next: View) {
+    shotAge = 0
     view = next
     manual = false
   }
@@ -638,8 +640,23 @@ export function createView(
       zoom = 6.5
     }
     if (!manual) {
-      if (tour && kind !== 'top')
-        eye.applyAxisAngle(v(0, 1, 0), Math.sin(t * 0.2) * (kind === 'all' ? 0.066 : 0.22))
+      if (tour) {
+        shotAge += delta
+        const close = zoom > 5
+        const orbit = close ? 0.22 : 0.085
+        if (kind !== 'top') eye.applyAxisAngle(v(0, 1, 0), Math.sin(shotAge * 0.29 - 1) * orbit)
+        // 远距离跨区先拉高机位，抵达目标再推近，避免平移时镜头穿过前景设备。
+        const distance = controls.target.distanceTo(target)
+        if (close) {
+          const pullback = T.MathUtils.smoothstep(distance, 3, 30)
+          eye.y += pullback * 180
+          zoom = T.MathUtils.lerp(
+            zoom * (0.91 + 0.09 * T.MathUtils.smoothstep(shotAge, 0, 6)),
+            2.8,
+            pullback,
+          )
+        }
+      }
       const amount = 1 - Math.exp(-delta * (tour ? 2.5 : 5))
       controls.target.lerp(target, amount)
       camera.position.lerp(target.add(eye), amount)

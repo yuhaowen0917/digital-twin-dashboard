@@ -47,6 +47,7 @@ import {
   doorPose,
   machineGroup,
 } from './layout'
+import { modes, type Mode } from './director'
 import { useFactory } from './useFactory'
 import type { Vehicle, Alarm, Signal } from './simulation'
 import './dashboard.css'
@@ -56,7 +57,12 @@ const {
   trackPart,
   tracked,
   trace,
-  monitor,
+  mode,
+  startTour,
+  caption,
+  pacing,
+  interaction,
+  manualRate,
   canvas,
   markers,
   view,
@@ -71,6 +77,9 @@ const {
   playing,
 } = useFactory()
 const metrics = ref(false)
+watch(tour, (enabled) => {
+  if (enabled) dispatching.value = false
+})
 const results = computed(() => {
   const { baseline, production: p } = model.value
   const checked = p.inspected - baseline.inspected
@@ -244,7 +253,7 @@ function togglePresentation() {
 </script>
 
 <template>
-  <div class="dashboard factory">
+  <div class="dashboard factory" @pointerdown="interaction" @wheel="interaction" @keydown="interaction">
     <header>
       <div class="brand"><span>精密加工车间数字孪生</span></div>
       <nav>
@@ -274,9 +283,15 @@ function togglePresentation() {
         <div class="scene-top">
           <div class="line-title"><Boxes />{{ viewName }}</div>
           <div class="tools">
-            <button v-if="tour" class="present" @click="monitor = !monitor">
-              {{ monitor ? '生产监控' : '企业宣传' }}
-            </button>
+            <select
+              v-if="tour"
+              aria-label="展播模式"
+              class="tour-mode"
+              :value="mode"
+              @change="startTour(($event.target as HTMLSelectElement).value as Mode)"
+            >
+              <option v-for="(label, key) in modes" :key="key" :value="key">{{ label }}</option>
+            </select>
             <button
               v-else-if="!tracked"
               title="从选中机床或首台车床跟随工件"
@@ -318,7 +333,7 @@ function togglePresentation() {
             {{ line.id }} 线
           </button>
         </div>
-        <div v-else class="shot">{{ viewName }}</div>
+        <div v-else class="shot">{{ caption }}</div>
       </section>
 
       <aside class="west">
@@ -379,7 +394,7 @@ function togglePresentation() {
         </article>
       </aside>
       <aside class="east">
-        <article v-if="tour ? !monitor : metrics" class="performance">
+        <article v-if="tour ? mode !== 'monitor' : metrics" class="performance">
           <h3>
             <Activity />生产实绩<button v-if="!tour" @click="metrics = false">
               实时告警 <ChevronRight /></button
@@ -691,8 +706,9 @@ function togglePresentation() {
       <button class="play" :title="playing ? '暂停' : '继续'" @click="playing = !playing">
         <Pause v-if="playing" /><Play v-else />
       </button>
-      <label class="rate"
-        ><select v-model.number="rate" @change="tour = false" aria-label="模拟倍速">
+      <span v-if="tour && mode === 'story'" class="online">自动 {{ pacing }}×</span>
+      <label v-else class="rate"
+        ><select v-model.number="rate" @change="manualRate" aria-label="模拟倍速">
           <option v-for="r in [1, 5, 20]" :key="r" :value="r">{{ r }}×</option></select
         ><ChevronDown
       /></label>
