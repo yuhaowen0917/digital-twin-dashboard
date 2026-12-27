@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { box, cyl, steel, black, white, dark, yellow, orange, cyan } from '../src/models.ts'
-import { machines, packers, lines, routes, roadPoint, depot } from '../src/factory/layout.ts'
+import { machines, packers, lines, hallCenter, linePitch } from '../src/factory/layout.ts'
 
 // 共用机身、门和拾取索引，按工序追加不同的驱动模块和刀库。
 export function fixtures(populate) {
@@ -79,15 +79,6 @@ export function fixtures(populate) {
     rack,
     lines.flatMap((l) => [-31, -22, -13, 13, 22, 31].map((dx) => ({ x: l.x + dx, z: l.z - 24.95 }))),
   )
-  const dock = new T.Group()
-  box(dock, dark, 0, 0.79, 0, 6, 1.49, 1.75)
-  for (let i = -6; i <= 6; i++) box(dock, steel, i * 0.42, 1.58, 0, 0.29, 0.13, 1.75)
-  for (const side of [-1, 1]) box(dock, cyan, side * 2.95, 1.63, 0, 0.08, 0.12, 1.74)
-  populate(
-    'Receiving',
-    dock,
-    routes.map((route) => ({ x: 0, z: roadPoint(route, depot).z + 2.93 })),
-  )
   const column = new T.Group()
   box(column, steel, 0, 3, 0, 0.51, 6, 0.51)
   box(column, dark, 0, 0.91, 0, 0.79, 1.82, 0.79)
@@ -96,6 +87,8 @@ export function fixtures(populate) {
   populate(
     'Structure',
     column,
-    [-87.6, 87.6].flatMap((x) => Array.from({ length: 10 }, (_, i) => ({ x, z: -74 + i * 16 }))),
+    [-87.6, 87.6].flatMap((x) =>
+      Array.from({ length: 12 }, (_, i) => ({ x, z: hallCenter - linePitch * 1.5 + 6 + i * 16 })),
+    ),
   )
 }

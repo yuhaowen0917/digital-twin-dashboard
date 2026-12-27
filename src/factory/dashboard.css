@@ -487,3 +487,49 @@
     padding-block: 1vh;
   }
 }
+.factory .storage .inside {
+  gap: 0.7vh;
+}
+.storage .bins {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.35em;
+  flex: 1;
+}
+.storage .bins button {
+  border: 1px solid #264963;
+  background: #0c2339;
+  color: #7496ae;
+  border-radius: 4px;
+  font-size: 0.82em;
+  justify-content: space-between;
+  padding: 0.28em 0.5em;
+}
+.storage .bins button.stocked {
+  background: #104658;
+  border-color: #208090;
+  color: #69f0ed;
+}
+.storage .bins button.reserved {
+  border-color: #ffc558;
+  color: #ffc558;
+}
+.storage .bins button:enabled:hover {
+  border-color: white;
+  color: white;
+}
+.storage small {
+  font-size: 0.82em;
+  color: #9dbad0;
+}
+.factory .storage select {
+  padding: 0.35em;
+}
+.factory footer button.fact {
+  color: var(--aqua);
+}
+@media (max-width: 1250px) {
+  .factory footer {
+    font-size: 0.9em;
+  }
+}

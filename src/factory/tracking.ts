@@ -1,3 +1,4 @@
+import { activeStore } from './warehouse'
 import { arms, lines, machines, packers, railPose } from './layout'
 import type { Factory } from './simulation'
 import type { Part } from './production'
@@ -25,10 +26,15 @@ export function locatePart(f: Factory, part: Part): Trace {
       view: { kind: 'line', index: last.line.index },
     }
   }
-  const bay = flow.bays.findIndex((b) => b.held === part || b.parts.includes(part))
+  const bay = flow.bays.findIndex(
+    (b) => b.held === part || b.parts.includes(part) || b.full?.parts.includes(part),
+  )
   if (bay >= 0)
     return {
-      label: packers[bay].id + ' · ' + (flow.bays[bay].held === part ? '双臂装托' : '等待满托'),
+      label:
+        packers[bay].id +
+        ' · ' +
+        (flow.bays[bay].full ? '满托交接' : flow.bays[bay].held === part ? '双臂装托' : '等待满托'),
       view: { kind: 'robot', index: arms.length + bay },
     }
   const pending = f.dispatch.queue.find((task) => task.pallet.parts.includes(part))
@@ -45,10 +51,17 @@ export function locatePart(f: Factory, part: Part): Trace {
           : { kind: 'car', index: car },
     }
   }
+  for (const store of f.dispatch.stores) {
+    if (store.inbound?.parts.includes(part) || store.job?.pallet.parts.includes(part))
+      return {
+        label: store.id + ' · ' + (store.inbound?.parts.includes(part) ? '接驳待取' : store.phase),
+        view: { kind: 'forklift', index: store.index },
+      }
+  }
   if (part.warehouse !== undefined)
     return {
-      label: '合格 · ' + (part.warehouse + 1) + ' 号库已入库',
-      view: { kind: 'depot', index: part.warehouse },
+      label: part.bin + (part.shipped ? ' · 已出库' : ' · 已入库'),
+      view: { kind: 'depot', index: part.storeIndex! },
     }
   return {
     label: part.rejected ? '检验未通过 · 已隔离' : '等待交接',
@@ -74,6 +87,8 @@ export function tourShot(f: Factory, shot: number, monitor: boolean): View {
     return target && phase < 2 && !f.production.tools[target.index].blocked
   })
   const car = f.dispatch.cars.findIndex((c) => c.phase === '运输' && c.route === line.route)
+  const stores = f.dispatch.stores
+  const active = activeStore(stores, line.route)
   const alarm = f.active.find((a) => a.severity === 'red')
   const views: View[] = [
     { kind: 'all', index: 0 },
@@ -83,7 +98,9 @@ export function tourShot(f: Factory, shot: number, monitor: boolean): View {
     { kind: 'inspection', index: bay.index },
     { kind: 'robot', index: arms.length + bay.index },
     { kind: 'car', index: car < 0 ? f.dispatch.cars.findIndex((c) => c.route === line.route) : car },
-    monitor && alarm ? { kind: 'machine', index: alarm.machine } : { kind: 'depot', index: line.route },
+    monitor && alarm
+      ? { kind: 'machine', index: alarm.machine }
+      : { kind: 'forklift', index: active.index },
   ]
   return views[shot % views.length]
 }

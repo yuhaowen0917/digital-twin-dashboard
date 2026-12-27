@@ -2,6 +2,7 @@
 import { computed, ref, triggerRef, watch } from 'vue'
 import {
   LayoutGrid,
+  Forklift,
   Truck,
   Boxes,
   Maximize,
@@ -29,6 +30,7 @@ import {
   PackagePlus,
   Check,
 } from 'lucide-vue-next'
+import { slots, activeStore } from './warehouse'
 import { partName } from './production'
 import { clock } from '../line'
 import {
@@ -91,6 +93,22 @@ const labels = ref(true)
 const dispatching = ref(false)
 const selectedStation = ref(0)
 const route = ref(0)
+const store = computed(() =>
+  view.value.kind === 'forklift' ? model.value.dispatch.stores[view.value.index] : undefined,
+)
+const warehouseTotal = computed(() => model.value.dispatch.stores.reduce((n, s) => n + s.occupied, 0))
+function storage(index?: number) {
+  dispatching.value = false
+  const list = model.value.dispatch.stores
+  const active = activeStore(list, route.value)
+  focus({ kind: 'forklift', index: index ?? active.index })
+}
+function ship(index: number) {
+  const s = store.value
+  if (!s || !s.request(index)) return
+  storage(s.index)
+  triggerRef(model)
+}
 const robots = [
   ...arms.map((arm, i) => ({
     line: arm.line,
@@ -107,6 +125,10 @@ const robots = [
 ]
 const robot = computed(() => (view.value.kind === 'robot' ? robots[view.value.index] : undefined))
 watch(view, (next) => {
+  if (next.kind === 'forklift') {
+    dispatching.value = false
+    route.value = packers[next.index].line.route
+  }
   if (next.kind === 'car') route.value = model.value.dispatch.cars[next.index].route
   if (next.kind === 'line') route.value = lines[next.index].route
 })
@@ -136,12 +158,16 @@ const workpiece = computed(() => {
 const currentAlarm = computed(() => model.value.active.find((a) => a.machine === selected.value?.index))
 const following = computed(() => (view.value.kind === 'car' ? cars.value[view.value.index] : undefined))
 const viewName = computed(() => {
+  if (view.value.kind === 'forklift') {
+    const f = model.value.dispatch.stores[view.value.index]
+    return f.id + ' · 叉取 AMR · ' + f.phase
+  }
   if (robot.value) return robot.value.line.id + ' 线 · ' + robot.value.name
   if (selected.value) return selected.value.id + ' · ' + selected.value.process
   if (following.value) return following.value.id + ' · ' + following.value.phase
   if (view.value.kind === 'line') return lines[view.value.index].id + ' 线 · 加工单元'
   if (view.value.kind === 'inspection') return packers[view.value.index].id + ' · 清洗与光检'
-  if (view.value.kind === 'depot') return view.value.index + 1 + ' 号库 · 成品接驳'
+  if (view.value.kind === 'depot') return packers[view.value.index].id + ' · 成品货架'
   return view.value.kind === 'top' ? '物流路网' : '全厂视角'
 })
 
@@ -364,7 +390,7 @@ function togglePresentation() {
             />
           </div>
           <div class="trend-title">
-            最近入库
+            最近送达
             <b>{{
               model.dispatch.lastDelivery
                 ? 'T-' + model.dispatch.lastDelivery.id + ' · 12 件'
@@ -403,7 +429,54 @@ function togglePresentation() {
             </div>
           </div>
         </article>
-        <article v-if="dispatching" class="details">
+        <article v-if="store" class="details storage">
+          <h3>
+            <Forklift />成品仓储 · {{ store.route + 1 }} 号库
+            <button @click="home" title="关闭"><X /></button>
+          </h3>
+          <div class="inside">
+            <select
+              aria-label="选择叉取 AMR"
+              :value="store.index"
+              @change="storage(Number(($event.target as HTMLSelectElement).value))"
+            >
+              <option v-for="s in model.dispatch.stores" :key="s.id" :value="s.index">
+                {{ s.id }} 叉取 AMR · {{ s.phase }} · {{ s.occupied }} / 9 托
+              </option>
+            </select>
+            <div class="pair">
+              货叉 {{ store.lift.toFixed(2) }} m
+              <strong>{{
+                store.job
+                  ? store.job.kind + ' T-' + store.job.pallet.id + ' · ' + slots[store.job.slot].code
+                  : '等待搬运'
+              }}</strong>
+            </div>
+            <div class="bins">
+              <button
+                v-for="i in [6, 7, 8, 3, 4, 5, 0, 1, 2]"
+                :key="i"
+                :disabled="!store.stock[i] || store.requested !== undefined"
+                :class="{
+                  stocked: store.stock[i],
+                  reserved: store.requested === i || store.job?.slot === i,
+                }"
+                @click="ship(i)"
+              >
+                {{ slots[i].code }}
+                <b>{{
+                  store.stock[i] ? 'T-' + store.stock[i]?.id : store.job?.slot === i ? '作业' : '空'
+                }}</b>
+              </button>
+            </div>
+            <small>{{
+              store.requested !== undefined
+                ? '已预约 ' + slots[store.requested].code + ' 出库'
+                : '点击有货库位优先出库 · 超过 3 托自动出库'
+            }}</small>
+          </div>
+        </article>
+        <article v-else-if="dispatching" class="details">
           <h3>
             <PackagePlus />调度任务 <button @click="logistics" title="关闭"><X /></button>
           </h3>
@@ -496,7 +569,12 @@ function togglePresentation() {
             </div>
             <div class="pair" v-else>
               装托进度<strong
-                >{{ model.production.bays[robot.index - arms.length].parts.length }} / 12 件</strong
+                >{{
+                  model.production.bays[robot.index - arms.length].full
+                    ? 12
+                    : model.production.bays[robot.index - arms.length].parts.length
+                }}
+                / 12 件</strong
               >
             </div>
             <div v-if="doorStatus" class="pair">
@@ -543,6 +621,9 @@ function togglePresentation() {
       <span class="fact"><Route />{{ cars.filter((c) => c.task).length }} 执行</span>
       <span class="fact">{{ model.dispatch.queue.length }} 排队</span>
       <span class="fact">{{ completed }} 托已交付</span>
+      <button class="live fact" title="仓储搬运" @click="storage()">
+        <Forklift />叉取 AMR · 仓储 {{ warehouseTotal }} / {{ slots.length * packers.length }}
+      </button>
       <span class="spacer" />
       <span class="online" v-if="following"
         ><MapPin />{{ following.id }} · {{ task(following) }} · {{ following.battery.toFixed(0) }}% ·

@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { cuttingTicks, type Part } from './production'
+import { cuttingTicks, type Part, type Pallet } from './production'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { robotMotion } from './robots'
 import { nameplates } from './signage'
@@ -13,7 +13,8 @@ import {
   circuit,
   heading,
   dwellSeconds,
-  depot,
+  hallCenter,
+  palletScale,
   packers,
   doorPose,
   doorTravel,
@@ -24,7 +25,7 @@ import {
 import { location, type Factory, type Signal } from './simulation'
 
 export type View = {
-  kind: 'all' | 'top' | 'line' | 'machine' | 'car' | 'robot' | 'inspection' | 'depot'
+  kind: 'all' | 'top' | 'line' | 'machine' | 'car' | 'robot' | 'inspection' | 'depot' | 'forklift'
   index: number
 }
 const v = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z)
@@ -190,7 +191,54 @@ export function createView(
   // 厂房文件单独打开时包含静态姿态，运行时只用于拾取，画面采用带关节动画的实例。
   humans.visible = industrial.visible = false
   const vehicles = instances('Vehicles')
-  const loads = instances('Cargo')
+  const trucks = instances('Forklifts')
+  const forks = instances('ForkCarriages')
+  const masts = instances('ForkMasts')
+  const zones = instances('WarehouseZones')
+  const source = instances('Cargo')
+  source.visible = false
+  // 同一批次绘制车载、辊台、叉车和货架托盘，容量包含每个库区的交接缓存。
+  const loads = new T.InstancedMesh(
+    source.geometry,
+    source.material,
+    source.count + packers.length * (factory.dispatch.stores[0].stock.length + 5),
+  )
+  scene.add(loads)
+  const palletIds: Pallet[] = []
+  const loadScale = v(palletScale, palletScale, palletScale)
+  function showPallet(p: Pallet, x: number, y: number, z: number, angle = 0) {
+    palletIds[loads.count] = p
+    loads.setMatrixAt(loads.count++, matrix.makeRotationY(angle).scale(loadScale).setPosition(x, y, z))
+  }
+  function moveStorage() {
+    loads.count = 0
+    for (const store of factory.dispatch.stores) {
+      const x = store.origin.x + store.x,
+        z = store.origin.z + store.z,
+        i = store.index
+      trucks.setMatrixAt(i, matrix.makeTranslation(x, 0, z))
+      masts.setMatrixAt(i, matrix.makeTranslation(x, Math.max(0, store.lift - 2.35), z))
+      forks.setMatrixAt(i, matrix.makeTranslation(x, store.lift, z))
+      store.visit(showPallet)
+      const bay = factory.production.bays[i],
+        p = packers[i]
+      if (bay.full) {
+        const u =
+          bay.release === undefined
+            ? 0
+            : T.MathUtils.smoothstep(factory.production.time - bay.release, 0, 2)
+        showPallet(bay.full, p.x - 0.84 * (1 - u), 1.33 + 0.25 * u, p.z + 1.59 + 2.35 * u)
+      }
+    }
+    for (const task of factory.dispatch.queue) {
+      const p = packers[task.station]
+      showPallet(task.pallet, p.x, 1.58, p.z + 3.94)
+    }
+    for (const batch of [trucks, masts, forks, loads]) {
+      batch.instanceMatrix.needsUpdate = true
+      batch.boundingSphere = null
+    }
+  }
   const status: Record<Signal, T.InstancedMesh> = {
     green: instances('TowerGreen'),
     amber: instances('TowerAmber'),
@@ -431,8 +479,7 @@ export function createView(
       )
     }
     pulse.instanceMatrix.needsUpdate = true
-    // 只提交有货车辆的托盘实例。把空托盘移到地面下方会在斜视角露出车间边缘。
-    loads.count = 0
+    moveStorage()
     factory.dispatch.cars.forEach((car, i) => {
       const { x, z } = location(car)
       trackers.setMatrixAt(i, matrix.compose(v(x, 0.22, z), rotation, v(1, 1, 1)))
@@ -442,14 +489,11 @@ export function createView(
       if (!car.task) return
       const station = packers[car.task.station]
       const u = T.MathUtils.smoothstep(1 - car.dwell / dwellSeconds, 0, 1)
-      if (car.phase === '取货') {
-        matrix.makeScale(1.85, 1.85, 1.85).setPosition(station.x, 1.58, station.z + 3.94)
-      } else if (car.phase === '装托') {
-        matrix.setPosition(x, 1.58 + u * 0.18, z - 2.36 * (1 - u))
-      } else if (car.phase === '卸货') {
-        matrix.setPosition(x, 1.76 - u * 0.1, z + 2.93 * u)
-      } else matrix.setPosition(x, 1.76, z)
-      loads.setMatrixAt(loads.count++, matrix)
+      const cargo = car.task.pallet
+      if (car.phase === '取货') showPallet(cargo, station.x, 1.58, station.z + 3.94)
+      else if (car.phase === '装托') showPallet(cargo, x, 1.58 + u * 0.18, z - 2.36 * (1 - u))
+      else if (car.phase === '卸货') showPallet(cargo, x, 1.76 - u * 0.1, z + 3.35 * u, Math.PI)
+      else showPallet(cargo, x, 1.76, z, heading(car.position))
     })
     vehicles.instanceMatrix.needsUpdate = loads.instanceMatrix.needsUpdate = true
     trackers.instanceMatrix.needsUpdate = true
@@ -477,7 +521,7 @@ export function createView(
   scene.add(outline)
   let view: View = { kind: 'all', index: 0 }
   let manual = false
-  const origin = v()
+  const origin = v(0, 0, hallCenter)
   const offset = v(64, 212, 240)
   camera.position.copy(offset)
   function focus(next: View) {
@@ -491,7 +535,7 @@ export function createView(
     const { kind, index } = view
     const target = origin.clone()
     const eye = offset.clone()
-    let zoom = 0.95
+    let zoom = 0.85
     outline.visible = false
     if (kind === 'line') {
       const line = lines[index]
@@ -503,7 +547,7 @@ export function createView(
     }
     if (kind === 'top') {
       eye.set(0, 340, 4)
-      zoom = 0.94
+      zoom = 0.8
     }
     if (kind === 'machine') {
       const m = machines[index]
@@ -528,10 +572,16 @@ export function createView(
       zoom = 17
     }
     if (kind === 'depot') {
-      const dock = roadPoint(index, depot)
-      target.set(dock.x, 1, dock.z + 1)
-      eye.set(110, 245, -233)
-      zoom = 7
+      const dock = factory.dispatch.stores[index].origin
+      target.set(dock.x, 1.6, dock.z + 2.8)
+      eye.set(32, 162, 280)
+      zoom = 9.2
+    }
+    if (kind === 'forklift') {
+      const f = factory.dispatch.stores[index]
+      target.set(f.origin.x + f.x, 1.9 + f.lift * 0.22, f.origin.z + f.z - 1.7)
+      eye.set(196, 188, 216)
+      zoom = 14
     }
     if (kind === 'car') {
       const p = location(factory.dispatch.cars[index])
@@ -567,6 +617,11 @@ export function createView(
     const hit = ray.intersectObjects(
       [
         pieces,
+        trucks,
+        forks,
+        masts,
+        loads,
+        zones,
         equipment,
         ...doors,
         instances('WindowLeft'),
@@ -579,6 +634,14 @@ export function createView(
       false,
     )[0]
     if (hit?.instanceId === undefined) return
+    if (hit.object === loads) {
+      onPart(palletIds[hit.instanceId].parts[0])
+      return
+    }
+    if ([trucks, forks, masts, zones].some((b) => b === hit.object)) {
+      onSelect({ kind: 'forklift', index: hit.instanceId })
+      return
+    }
     if (hit.object === pieces) {
       onPart(pieceIds[hit.instanceId])
       return

@@ -1,3 +1,4 @@
+import { warehouse } from './warehouse.mjs'
 // 离线打包：同一套几何用于可编辑的单机文件和大屏专用的实例化车间。
 import { fixtures } from './fixtures.mjs'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -27,6 +28,9 @@ import {
   packers,
   rowZ,
   railDistance,
+  hallCenter,
+  linePitch,
+  halfRoad,
   roadPoint,
   processes,
   fleet,
@@ -271,27 +275,32 @@ for (const x of [-34, -12, 12, 34]) {
   }
 }
 populate('ProductionCells', cell, lines)
+await warehouse(populate, save)
 const floor = new T.Group()
-box(floor, 0x142c44, 0, -1.35, 0, 180, 2.35, 156)
-box(floor, 0x41566b, 0, -0.14, 0, 178, 0.28, 155)
+const depth = linePitch * 3
+box(floor, 0x142c44, 0, -1.35, hallCenter, 180, 2.35, depth)
+box(floor, 0x41566b, 0, -0.14, hallCenter, 178, 0.28, depth - 1)
 for (const side of [-1, 1]) {
-  box(floor, cyan, 0, -0.74, side * 78.02, 179, 0.17, 0.06)
-  box(floor, cyan, side * 90.02, -0.74, 0, 0.06, 0.17, 155)
-  for (let x = -85; x <= 85; x += 5) box(floor, black, x, -1.8, side * 78.01, 3, 0.35, 0.1)
+  box(floor, cyan, 0, -0.74, hallCenter + side * (depth / 2 + 0.02), 179, 0.17, 0.06)
+  box(floor, cyan, side * 90.02, -0.74, hallCenter, 0.06, 0.17, depth - 1)
+  for (let x = -85; x <= 85; x += 5)
+    box(floor, black, x, -1.8, hallCenter + side * (depth / 2 + 0.01), 3, 0.35, 0.1)
 }
 for (const route of routes) {
-  const { z } = roadPoint(route, 0)
+  const { z } = roadPoint(route, halfRoad)
   box(floor, 0x162738, 0, 0.015, z + 3, 172, 0.08, 11)
   for (const side of [-1, 1]) box(floor, yellow, 0, 0.08, z + 3 + side * 5.44, 172, 0.045, 0.13)
   for (let x = -80; x <= 80; x += 4) box(floor, white, x, 0.09, z + 3, 1.65, 0.045, 0.12)
   box(floor, 0x17768f, 0, 0.105, z + 6, 7, 0.06, 4.2)
 }
-for (const x of [-87.6, 0, 87.6]) {
-  for (const side of [-1, 1]) box(floor, yellow, x + side * 1.08, 0.083, 0, 0.084, 0.04, 154)
-  for (let z = -74; z <= 74; z += 2.5) box(floor, white, x, 0.081, z, 0.12, 0.03, 1.32)
+for (const x of [-86.7, 0, 86.7]) {
+  for (const side of [-1, 1])
+    box(floor, yellow, x + side * 1.08, 0.083, hallCenter, 0.084, 0.04, depth - 2)
+  for (let z = hallCenter - depth / 2 + 2; z <= hallCenter + depth / 2 - 2; z += 2.5)
+    box(floor, white, x, 0.081, z, 0.12, 0.03, 1.32)
 }
 for (const route of routes) {
-  const z = roadPoint(route, 0).z
+  const z = roadPoint(route, halfRoad).z
   for (const side of [-1, 1]) {
     // 回程道感应补能区
     box(floor, 0x14636d, side * 42, 0.096, z + 6, 14, 0.056, 3.9)

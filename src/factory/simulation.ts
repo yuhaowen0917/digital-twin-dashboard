@@ -1,7 +1,8 @@
+import { Store } from './warehouse'
 import { Production, type Pallet } from './production'
 import {
   circuit,
-  depot,
+  dropoff,
   forward,
   lines,
   machines,
@@ -70,6 +71,7 @@ export function location(car: Vehicle) {
 }
 
 export class Dispatch {
+  readonly stores = packers.map((p) => new Store(p))
   readonly cars = fleet.map((_, index) => newCar(index))
   queue: Task[] = []
   lastDelivery?: Pallet
@@ -124,12 +126,13 @@ export class Dispatch {
     } else {
       car.phase = '巡航'
       this.lastDelivery = car.task!.pallet
-      for (const part of this.lastDelivery.parts) part.warehouse = car.route
+      this.stores[car.task!.station].inbound = this.lastDelivery
       car.task = null
       car.completed++
     }
   }
   advance() {
+    for (const store of this.stores) store.advance(step)
     // 同步读取步首里程，防止数组中靠后的车错误利用本步刚腾出的空间。
     const before = this.before
     this.cars.forEach((car, i) => (before[i] = car.position))
@@ -143,7 +146,10 @@ export class Dispatch {
       const other = this.ahead[i]
       const allowed = other === i ? Infinity : Math.max(0, forward(before[i], before[other]) - spacing)
       const remaining = car.task
-        ? forward(car.position, car.phase === '取货' ? pickup(car.task.station) : depot)
+        ? forward(
+            car.position,
+            car.phase === '取货' ? pickup(car.task.station) : dropoff(car.task.station),
+          )
         : Infinity
       // 以制动距离限制进站速度，前车间距始终优先于加速度曲线。
       const braking = Math.sqrt(2 * 1.6 * remaining)
@@ -161,8 +167,12 @@ export class Dispatch {
         Math.max(0, car.battery - moved * 0.035 + (car.charging ? step * 1.45 : 0)),
       )
       if (!car.yielding && remaining <= travel) {
-        car.phase = car.phase === '取货' ? '装托' : '卸货'
         car.speed = 0
+        if (car.phase === '运输' && !this.stores[car.task!.station].freeDock) {
+          car.yielding = true
+          continue
+        }
+        car.phase = car.phase === '取货' ? '装托' : '卸货'
         car.dwell = dwellSeconds
       }
     }
@@ -181,6 +191,11 @@ export class Factory {
   readonly output: number[] = Array(12).fill(0)
   private send = (station: number, pallet: Pallet, priority: boolean) =>
     this.dispatch.enqueue(station, pallet, priority)
+  private available = (index: number) =>
+    !this.dispatch.queue.some((j) => j.station === index) &&
+    !this.dispatch.cars.some(
+      (c) => c.task?.station === index && (c.phase === '取货' || c.phase === '装托'),
+    )
   reserve(index: number) {
     const bay = this.production.bays[index]
     if (!bay || bay.priority) return false
@@ -194,9 +209,9 @@ export class Factory {
   totals = { green: 0, amber: 0, red: 0 }
 
   constructor() {
-    // 用相同工序预热，开屏时在制、在途都带有真实工艺记录。
-    for (let tick = -12000; tick <= 0; tick++) {
-      this.production.advance(tick / 20, this.send)
+    // 预热 24 分钟，使不同层货位进入轮转，，开屏时在制、在途都带有真实工艺记录。
+    for (let tick = -28800; tick <= 0; tick++) {
+      this.production.advance(tick / 20, this.send, this.available)
       this.dispatch.advance()
     }
     const { inspected, rejected, packed } = this.production
@@ -221,7 +236,7 @@ export class Factory {
         }
       }
       const before = this.production.packed
-      this.production.advance(this.ticks / 20, this.send)
+      this.production.advance(this.ticks / 20, this.send, this.available)
       this.output[11] += this.production.packed - before
       this.dispatch.advance()
       this.updateMachines()

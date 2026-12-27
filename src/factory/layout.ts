@@ -3,7 +3,12 @@ export const processes = ['车削', '铣削', '钻孔']
 export const perStage = 12
 const machinePitch = 6
 export const perLine = perStage * processes.length
-export const linePitch = 52
+// 北侧加工区 -26…15，AGV 双车道 15…25.5，成品仓储 25.5…36，余量留作隔离。
+export const linePitch = 64
+export const hallCenter = 6
+export const rackPitch = 3.85
+export const shelfLevels = [0.75, 2.35, 3.95]
+export const palletScale = 1.35
 export const lineNames = ['A', 'B', 'C', 'D', 'E', 'F']
 export const lines = lineNames.map((id, index) => ({
   id,
@@ -121,6 +126,7 @@ export const halfRoad = 83
 export const laneWidth = 6
 export const circuit = 4 * halfRoad + 2 * laneWidth
 export const depot = 3 * halfRoad + laneWidth
+export const dropoff = (station: number) => depot - packers[station].x
 export const pickup = (station: number) => packers[station].x + halfRoad
 export const vehicleSpeed = 2.4
 export const dwellSeconds = 4

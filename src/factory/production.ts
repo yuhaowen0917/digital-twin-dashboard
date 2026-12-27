@@ -11,7 +11,16 @@ import {
 } from './layout'
 
 export const cuttingTicks = 37 * 20
-export type Part = { id: number; path: number[]; born: number; rejected?: boolean; warehouse?: number }
+export type Part = {
+  id: number
+  path: number[]
+  born: number
+  rejected?: boolean
+  warehouse?: number
+  storeIndex?: number
+  bin?: string
+  shipped?: boolean
+}
 export type Pallet = { id: number; parts: Part[] }
 export type Batch = { part: Part; ready: number; station?: number }
 type Tool = {
@@ -21,7 +30,15 @@ type Tool = {
   blocked: boolean
   remaining: number
 }
-type Bay = { parts: Part[]; held?: Part; start: number; slot: number; priority: boolean }
+type Bay = {
+  parts: Part[]
+  held?: Part
+  start: number
+  slot: number
+  priority: boolean
+  full?: Pallet
+  release?: number
+}
 export const partName = (p: Part) => 'P-' + String(p.id).padStart(6, '0')
 
 // 产线只有一个物料源。机床、缓存、抓手和托盘间转移同一个对象，禁止在下游补造工件。
@@ -78,7 +95,11 @@ export class Production {
   }
 
   // 每 50 ms 与物流同步推进；判断阈值而非浮点相等，倍速下不漏交接事件。
-  advance(time: number, send: (station: number, pallet: Pallet, priority: boolean) => void) {
+  advance(
+    time: number,
+    send: (station: number, pallet: Pallet, priority: boolean) => void,
+    available: (index: number) => boolean,
+  ) {
     this.time = time
     for (const tool of this.tools) if (!tool.blocked && tool.remaining > 0) tool.remaining--
     arms.forEach((arm, i) => {
@@ -122,7 +143,7 @@ export class Production {
       while (queue.length && queue[0].ready <= time) {
         const dest = packers[queue[0].station!]
         const bay = this.bays[dest.index]
-        if (time - bay.start < 10) break
+        if (bay.full || time - bay.start < 10) break
         const { part } = queue.shift()!
         this.inspected++
         // 可复现的抽检不合格场景，隔离件不参与装托。
@@ -138,14 +159,24 @@ export class Production {
       }
     }
     this.bays.forEach((bay, index) => {
+      if (bay.full) {
+        // 接驳台忙时满托留在装托台，空闲后经两秒辊道输送才发出取托任务。
+        if (bay.release === undefined && available(index)) bay.release = time
+        if (bay.release !== undefined && time - bay.release >= 2) {
+          send(index, bay.full, bay.priority)
+          bay.full = undefined
+          bay.release = undefined
+          bay.priority = false
+        }
+        return
+      }
       if (!bay.held || time - bay.start < 8) return
       bay.parts.push(bay.held)
       bay.held = undefined
       this.packed++
       if (bay.parts.length === palletSize) {
-        send(index, { id: ++this.palletCount, parts: bay.parts }, bay.priority)
+        bay.full = { id: ++this.palletCount, parts: bay.parts }
         bay.parts = []
-        bay.priority = false
       }
     })
   }

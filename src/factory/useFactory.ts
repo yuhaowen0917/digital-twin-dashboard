@@ -1,3 +1,4 @@
+import { activeStore } from './warehouse'
 import { ref, shallowRef, triggerRef, onMounted, onUnmounted } from 'vue'
 import { Factory } from './simulation'
 import { createView, loadHall, release, type View } from './view'
@@ -9,7 +10,15 @@ export function useFactory() {
   const model = shallowRef(new Factory())
   const canvas = ref<HTMLCanvasElement>()
   const markers = ref<HTMLElement>()
-  const view = ref<View>({ kind: 'all', index: 0 })
+  const params = new URLSearchParams(location.search)
+  const view = ref<View>(
+    params.has('warehouse')
+      ? {
+          kind: 'forklift',
+          index: activeStore(model.value.dispatch.stores).index,
+        }
+      : { kind: 'all', index: 0 },
+  )
   const playing = ref(true)
   const rate = ref(1)
   const tour = ref(new URLSearchParams(location.search).has('tour'))
@@ -37,7 +46,7 @@ export function useFactory() {
     previous = 0,
     lastUpdate = 0,
     time = 0
-  const durations = [12, 8, 10, 15, 10, 16, 12, 10]
+  const durations = [12, 8, 10, 15, 10, 16, 12, 30]
   let nextShot = durations[0],
     shot = 0
 
