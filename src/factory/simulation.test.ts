@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
 import {
+  circuit,
   lines,
   machines,
   arms,
@@ -194,4 +195,20 @@ it('prevents fault exchanges and traces each full pallet through three operation
   expect(ids.size).toBeGreaterThan(120)
   expect(invalid).toBe(0)
   expect(f.production.bays[0].priority).toBe(false)
+})
+it('recharges on the return lane before accepting more work', () => {
+  const d = new Dispatch()
+  const car = d.cars[0]
+  car.battery = 12
+  car.position = depot - 47
+  const positions = d.cars.filter((c) => c.route === 0)
+  positions.forEach((c, i) => (c.position = (depot - 47 + i * 35) % circuit))
+  d.enqueue(0, {
+    id: 1,
+    parts: Array.from({ length: 12 }, (_, id) => ({ id, born: 0, path: [0, 12, 24] })),
+  })
+  expect(car.task).toBeNull()
+  d.advance()
+  expect(car.charging).toBe(true)
+  expect(car.battery).toBeGreaterThan(12)
 })

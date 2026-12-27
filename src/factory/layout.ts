@@ -124,7 +124,8 @@ export const depot = 3 * halfRoad + laneWidth
 export const pickup = (station: number) => packers[station].x + halfRoad
 export const vehicleSpeed = 2.4
 export const dwellSeconds = 4
-export const spacing = 7.5
+// 半圆处弦长小于道路里程，8.6 米保证弯道车心间距仍超过 5.2 米。
+export const spacing = 8.6
 export const circuitSeconds = circuit / vehicleSpeed + 2 * dwellSeconds
 export const routes = Array.from(new Set(lines.map((line) => line.route)))
 // 一托预留一圈的行驶与装卸时间，按 80% 目标负载向上取整。所有车辆初始均布，单向行驶且不超车。
@@ -136,11 +137,30 @@ export const fleet = routes.flatMap((route) => {
   return Array.from({ length: count }, (_, i) => ({ route, position: ((i + 0.35) * circuit) / count }))
 })
 export const forward = (from: number, to: number) => (to - from + circuit) % circuit
-// 环路以左上角为里程零点。顺序经过两线取货点、东侧转弯和南侧中转库。
+// 以原矩形里程为调度坐标，端部 12 米里程映射为半圆，保留所有接驳点坐标。
 export function roadPoint(route: number, s: number) {
   const north = (route - 1) * linePitch + 17
-  if (s < 2 * halfRoad) return { x: s - halfRoad, z: north }
-  if (s < 2 * halfRoad + laneWidth) return { x: halfRoad, z: north + s - 2 * halfRoad }
-  if (s < 4 * halfRoad + laneWidth) return { x: 3 * halfRoad + laneWidth - s, z: north + laneWidth }
-  return { x: -halfRoad, z: north + circuit - s }
+  const radius = laneWidth / 2
+  const turn = 2 * halfRoad - radius
+  if (s >= radius && s <= turn) return { x: s - halfRoad, z: north }
+  if (s >= turn + 2 * laneWidth && s <= circuit - 3 * radius)
+    return { x: depot - s, z: north + laneWidth }
+  const east = s > turn && s < turn + 2 * laneWidth
+  const theta = east
+    ? ((s - turn) * Math.PI) / (2 * laneWidth)
+    : ((s < radius ? s + 3 * radius : s - circuit + 3 * radius) * Math.PI) / (2 * laneWidth)
+  const sign = east ? 1 : -1
+  return {
+    x: sign * (halfRoad - radius + radius * Math.sin(theta)),
+    z: north + radius - sign * radius * Math.cos(theta),
+  }
+}
+
+export function heading(position: number) {
+  const a = roadPoint(0, position),
+    b = roadPoint(0, (position + 0.01) % circuit)
+  return Math.atan2(a.z - b.z, b.x - a.x)
+}
+export function onCharger(position: number) {
+  return Math.abs(Math.abs(position - depot) - 42) <= 7
 }

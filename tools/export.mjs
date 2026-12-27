@@ -290,6 +290,14 @@ for (const x of [-87.6, 0, 87.6]) {
   for (const side of [-1, 1]) box(floor, yellow, x + side * 1.08, 0.083, 0, 0.084, 0.04, 154)
   for (let z = -74; z <= 74; z += 2.5) box(floor, white, x, 0.081, z, 0.12, 0.03, 1.32)
 }
+for (const route of routes) {
+  const z = roadPoint(route, 0).z
+  for (const side of [-1, 1]) {
+    // 回程道感应补能区
+    box(floor, 0x14636d, side * 42, 0.096, z + 6, 14, 0.056, 3.9)
+    for (let j = -5; j <= 5; j++) box(floor, cyan, side * 42 + j, 0.133, z + 6, 0.15, 0.02, 2.9)
+  }
+}
 fixtures(populate)
 populate('Deck', floor, [{ x: 0, z: 0 }])
 await save('factory', hall)

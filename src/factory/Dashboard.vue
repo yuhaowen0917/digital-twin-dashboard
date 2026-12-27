@@ -441,7 +441,7 @@ function togglePresentation() {
             >
               <strong>{{ car.id }}</strong><small>{{ task(car) }}</small
               ><b :class="car.yielding ? 'amber' : car.task ? 'green' : 'cruise'">{{
-                car.yielding ? '让行' : car.phase
+                car.charging ? '补能' : car.yielding ? '让行' : car.phase
               }}</b>
             </button>
           </div>
@@ -454,7 +454,10 @@ function togglePresentation() {
       <span class="fact">{{ model.dispatch.queue.length }} 排队</span>
       <span class="fact">{{ completed }} 托已交付</span>
       <span class="spacer" />
-      <span class="online" v-if="following"><MapPin />{{ following.id }} · {{ task(following) }}</span>
+      <span class="online" v-if="following"
+        ><MapPin />{{ following.id }} · {{ task(following) }} · {{ following.battery.toFixed(0) }}% ·
+        {{ following.speed.toFixed(1) }} m/s</span
+      >
       <button v-else class="live" @click="logistics"><Truck />调度任务</button>
       <button class="play" :title="playing ? '暂停' : '继续'" @click="playing = !playing">
         <Pause v-if="playing" /><Play v-else />

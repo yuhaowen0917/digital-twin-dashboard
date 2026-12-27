@@ -14,6 +14,7 @@ import {
   vehicleSpeed,
   dwellSeconds,
   palletSize,
+  onCharger,
   palletInterval,
   spacing,
 } from './layout'
@@ -38,6 +39,9 @@ export type Vehicle = {
   dwell: number
   task: Task | null
   completed: number
+  speed: number
+  battery: number
+  charging: boolean
   yielding: boolean
 }
 
@@ -54,6 +58,9 @@ function newCar(index: number): Vehicle {
     dwell: 0,
     task: null,
     completed: 0,
+    speed: vehicleSpeed,
+    battery: 60 + (index % 8) * 5,
+    charging: false,
     yielding: false,
   }
 }
@@ -97,13 +104,14 @@ export class Dispatch {
         )
       )
         return true
-      const available = this.cars.filter((c) => !c.task && c.route === route)
+      const available = this.cars.filter((c) => !c.task && c.battery > 18 && c.route === route)
       if (!available.length) return true
       const eta = (c: Vehicle) => forward(c.position, pickup(job.station)) / vehicleSpeed
       // 最多容许迟到一个环路出托间隔，在此范围内兼顾班内已完成的搬运量。
       const fastest = Math.min(...available.map(eta))
       const candidates = available.filter((c) => eta(c) <= fastest + palletInterval / 2)
-      const score = (c: Vehicle) => eta(c) + c.completed * dwellSeconds
+      const score = (c: Vehicle) =>
+        eta(c) + c.completed * dwellSeconds + Math.max(0, 45 - c.battery) * 0.32 + (c.yielding ? 4 : 0)
       const car = candidates.sort((a, b) => score(a) - score(b))[0]
       car.task = job
       car.phase = '取货'
@@ -129,7 +137,7 @@ export class Dispatch {
       car.yielding = false
       if (car.phase === '装托' || car.phase === '卸货') {
         car.dwell -= step
-        if (car.dwell <= 0) this.unloadOrDepart(car)
+        if (car.dwell <= 1e-9) this.unloadOrDepart(car)
         continue
       }
       const other = this.ahead[i]
@@ -137,11 +145,24 @@ export class Dispatch {
       const remaining = car.task
         ? forward(car.position, car.phase === '取货' ? pickup(car.task.station) : depot)
         : Infinity
-      const travel = Math.min(remaining, vehicleSpeed * step)
+      // 以制动距离限制进站速度，前车间距始终优先于加速度曲线。
+      const braking = Math.sqrt(2 * 1.6 * remaining)
+      const desired = Math.min(vehicleSpeed, braking)
+      car.speed = Math.min(desired, car.speed + 1.2 * step)
+      const travel = Math.min(remaining, car.speed * step)
       car.yielding = allowed < travel
-      car.position = (car.position + Math.min(travel, allowed)) % circuit
+      const moved = Math.min(travel, allowed)
+      car.speed = moved / step
+      car.position = (car.position + moved) % circuit
+      // 低电量车不再接新单，沿回程道经过感应段时补电。
+      car.charging = onCharger(car.position) && car.battery < 95
+      car.battery = Math.min(
+        100,
+        Math.max(0, car.battery - moved * 0.035 + (car.charging ? step * 1.45 : 0)),
+      )
       if (!car.yielding && remaining <= travel) {
         car.phase = car.phase === '取货' ? '装托' : '卸货'
+        car.speed = 0
         car.dwell = dwellSeconds
       }
     }

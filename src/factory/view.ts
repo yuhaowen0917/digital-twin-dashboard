@@ -10,8 +10,8 @@ import {
   machines,
   roadPoint,
   circuit,
-  halfRoad,
-  laneWidth,
+  heading,
+  dwellSeconds,
   packers,
   doorPose,
   doorTravel,
@@ -273,18 +273,19 @@ export function createView(
   )
   pulse.frustumCulled = false
   scene.add(pulse)
+  const flat = new T.Matrix4().makeRotationX(-Math.PI / 2)
+  const pathGeometry = new T.PlaneGeometry(1, 0.16)
+  const lanes = new T.InstancedMesh(pathGeometry, strip, routes.length * circuit)
   for (const route of routes) {
-    const { z } = roadPoint(route, 0)
-    for (const side of [-1, 1]) {
-      const lane = new T.Mesh(new T.PlaneGeometry(halfRoad * 2, 0.17), strip)
-      lane.rotation.x = -Math.PI / 2
-      lane.position.set(0, 0.17, z + ((side + 1) * laneWidth) / 2)
-      const turn = new T.Mesh(new T.PlaneGeometry(0.17, laneWidth), strip)
-      turn.rotation.x = -Math.PI / 2
-      turn.position.set(side * halfRoad, 0.17, z + laneWidth / 2)
-      scene.add(lane, turn)
+    for (let s = 0; s < circuit; s++) {
+      const p = roadPoint(route, s + 0.5)
+      matrix.makeRotationY(heading(s + 0.5)).multiply(flat)
+      lanes.setMatrixAt(route * circuit + s, matrix.setPosition(p.x, 0.17, p.z))
     }
   }
+  scene.add(lanes)
+  const unit = v(1.85, 1.85, 1.85)
+  const streak = v(2.4, 0.33, 1)
   // 装货后车辆与托盘共享世界坐标，不同环路共享一个车辆绘制批次。
   for (const batch of [vehicles, loads]) {
     batch.instanceMatrix.setUsage(T.DynamicDrawUsage)
@@ -413,11 +414,9 @@ export function createView(
     for (let i = 0; i < pulse.count; i++) {
       const s = (((i % 26) * circuit) / 26 + t * 6) % circuit
       const { x, z } = roadPoint(Math.floor(i / 26), s)
-      const horizontal =
-        s < 2 * halfRoad || (s > 2 * halfRoad + laneWidth && s < 4 * halfRoad + laneWidth)
       pulse.setMatrixAt(
         i,
-        matrix.compose(v(x, 0.185, z), rotation, horizontal ? v(2.4, 0.33, 1) : v(0.33, 2.4, 1)),
+        matrix.makeRotationY(heading(s)).multiply(flat).scale(streak).setPosition(x, 0.185, z),
       )
     }
     pulse.instanceMatrix.needsUpdate = true
@@ -426,10 +425,20 @@ export function createView(
     factory.dispatch.cars.forEach((car, i) => {
       const { x, z } = location(car)
       trackers.setMatrixAt(i, matrix.compose(v(x, 0.22, z), rotation, v(1, 1, 1)))
-      vehicles.setMatrixAt(i, matrix.makeScale(1.85, 1.85, 1.85).setPosition(x, 0.16, z))
-      const loaded =
-        car.phase === '运输' || car.phase === '卸货' || (car.phase === '装托' && car.dwell < 2)
-      if (loaded) loads.setMatrixAt(loads.count++, matrix.setPosition(x, 1.71, z))
+      matrix.makeRotationY(heading(car.position)).scale(unit)
+      vehicles.setMatrixAt(i, matrix.setPosition(x, 0.16, z))
+      // 取货途中托盘停在接驳辊台，装卸期间连续平移与升降。
+      if (!car.task) return
+      const station = packers[car.task.station]
+      const u = T.MathUtils.smoothstep(1 - car.dwell / dwellSeconds, 0, 1)
+      if (car.phase === '取货') {
+        matrix.makeScale(1.85, 1.85, 1.85).setPosition(station.x, 1.58, station.z + 3.94)
+      } else if (car.phase === '装托') {
+        matrix.setPosition(x, 1.58 + u * 0.18, z - 2.36 * (1 - u))
+      } else if (car.phase === '卸货') {
+        matrix.setPosition(x, 1.76 - u * 0.1, z + 2.93 * u)
+      } else matrix.setPosition(x, 1.76, z)
+      loads.setMatrixAt(loads.count++, matrix)
     })
     vehicles.instanceMatrix.needsUpdate = loads.instanceMatrix.needsUpdate = true
     trackers.instanceMatrix.needsUpdate = true
