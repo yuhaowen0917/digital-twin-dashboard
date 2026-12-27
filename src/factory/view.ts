@@ -1,5 +1,6 @@
 import * as T from 'three'
 import { cuttingTicks, type Part } from './production'
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { robotMotion } from './robots'
 import { nameplates } from './signage'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
@@ -12,6 +13,7 @@ import {
   circuit,
   heading,
   dwellSeconds,
+  depot,
   packers,
   doorPose,
   doorTravel,
@@ -21,7 +23,10 @@ import {
 } from './layout'
 import { location, type Factory, type Signal } from './simulation'
 
-export type View = { kind: 'all' | 'top' | 'line' | 'machine' | 'car' | 'robot'; index: number }
+export type View = {
+  kind: 'all' | 'top' | 'line' | 'machine' | 'car' | 'robot' | 'inspection' | 'depot'
+  index: number
+}
 const v = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z)
 const colors = {
   green: new T.Color(0x24ff9b),
@@ -122,6 +127,7 @@ export function createView(
   markers: HTMLElement[],
   factory: Factory,
   onSelect: (view: View) => void,
+  onPart: (p: Part) => void,
 ) {
   const renderer = new T.WebGLRenderer({
     canvas,
@@ -131,6 +137,13 @@ export function createView(
   })
   renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio))
   const scene = new T.Scene()
+  const studio = new RoomEnvironment()
+  const pmrem = new T.PMREMGenerator(renderer)
+  const env = pmrem.fromScene(studio, 0.04, 0.1, 100)
+  scene.environment = env.texture
+  scene.environmentIntensity = 0.34
+  pmrem.dispose()
+  studio.dispose()
   const hall = assets.root
   scene.add(hall)
   const atlas = nameplates(scene)
@@ -152,7 +165,6 @@ export function createView(
   controls.minZoom = 0.65
   controls.maxZoom = 21
   controls.screenSpacePanning = false
-  const observer = new ResizeObserver(resize)
   function resize() {
     const { clientWidth: w, clientHeight: h } = canvas
     if (!w || !h) return
@@ -165,7 +177,6 @@ export function createView(
     renderer.setSize(w, h, false)
   }
   resize()
-  observer.observe(canvas)
 
   function instances(name: string) {
     const mesh = hall.getObjectByName(name)
@@ -480,7 +491,7 @@ export function createView(
     const { kind, index } = view
     const target = origin.clone()
     const eye = offset.clone()
-    let zoom = 1
+    let zoom = 0.95
     outline.visible = false
     if (kind === 'line') {
       const line = lines[index]
@@ -509,6 +520,18 @@ export function createView(
       target.set(human ? p.x : factory.production.pose(arms[index]).x, 2, p.z + (human ? 1 : -0.7))
       eye.set(human ? -99 : -196, human ? 141 : 235, 310)
       zoom = human ? 20 : 19
+    }
+    if (kind === 'inspection') {
+      const p = packers[index]
+      target.set(p.x + 1.5, 1.5, p.z - 0.7)
+      eye.set(140, 290, 180)
+      zoom = 17
+    }
+    if (kind === 'depot') {
+      const dock = roadPoint(index, depot)
+      target.set(dock.x, 1, dock.z + 1)
+      eye.set(110, 245, -233)
+      zoom = 7
     }
     if (kind === 'car') {
       const p = location(factory.dispatch.cars[index])
@@ -543,6 +566,7 @@ export function createView(
     vehicles.computeBoundingSphere()
     const hit = ray.intersectObjects(
       [
+        pieces,
         equipment,
         ...doors,
         instances('WindowLeft'),
@@ -555,14 +579,39 @@ export function createView(
       false,
     )[0]
     if (hit?.instanceId === undefined) return
+    if (hit.object === pieces) {
+      onPart(pieceIds[hit.instanceId])
+      return
+    }
     if (hit.object === industrial || hit.object === humans) {
       onSelect({ kind: 'robot', index: hit.instanceId + (hit.object === humans ? arms.length : 0) })
     } else onSelect({ kind: hit.object === vehicles ? 'car' : 'machine', index: hit.instanceId })
   }
+  let lastTime = -1
+  let lastZoom = -1
+  const previousMatrix = new T.Matrix4()
+  let dirty = true
+  const viewportObserver = new ResizeObserver(() => {
+    dirty = true
+    resize()
+  })
+  viewportObserver.observe(canvas)
   function render(delta: number, time: number, tour: boolean) {
+    frameCamera(delta, tour, time)
+    camera.updateMatrixWorld()
+    if (
+      !dirty &&
+      time === lastTime &&
+      camera.zoom === lastZoom &&
+      previousMatrix.equals(camera.matrixWorld)
+    )
+      return
+    dirty = false
+    lastTime = time
+    lastZoom = camera.zoom
+    previousMatrix.copy(camera.matrixWorld)
     refreshLamps()
     animate(time)
-    frameCamera(delta, tour, time)
     renderer.render(scene, camera)
     markers.forEach((marker, i) => {
       const line = lines[i]
@@ -577,12 +626,13 @@ export function createView(
     })
   }
   function dispose() {
-    observer.disconnect()
+    viewportObserver.disconnect()
     canvas.onclick = canvas.onpointerdown = null
     controls.dispose()
     disc.dispose()
     atlas.dispose()
     release(scene)
+    env.dispose()
     renderer.dispose()
   }
   return { focus, render, dispose }

@@ -49,6 +49,10 @@ import './dashboard.css'
 
 const {
   model,
+  trackPart,
+  tracked,
+  trace,
+  monitor,
   canvas,
   markers,
   view,
@@ -62,6 +66,26 @@ const {
   rate,
   playing,
 } = useFactory()
+const metrics = ref(false)
+const results = computed(() => {
+  const { baseline, production: p } = model.value
+  const checked = p.inspected - baseline.inspected
+  const failed = p.rejected - baseline.rejected
+  return {
+    checked,
+    failed,
+    packed: p.packed - baseline.packed,
+    quality: checked ? ((1 - failed / checked) * 100).toFixed(1) + '%' : '—',
+  }
+})
+function followPart() {
+  dispatching.value = false
+  const f = model.value.production
+  const start = selected.value?.index ?? (view.value.kind === 'line' ? view.value.index * perLine : 0)
+  const t = f.tools[start]
+  const part = t.current ?? t.incoming ?? f.tools.find((item) => item.current)?.current
+  if (part) trackPart(part)
+}
 const history = ref(false)
 const labels = ref(true)
 const dispatching = ref(false)
@@ -116,6 +140,8 @@ const viewName = computed(() => {
   if (selected.value) return selected.value.id + ' · ' + selected.value.process
   if (following.value) return following.value.id + ' · ' + following.value.phase
   if (view.value.kind === 'line') return lines[view.value.index].id + ' 线 · 加工单元'
+  if (view.value.kind === 'inspection') return packers[view.value.index].id + ' · 清洗与光检'
+  if (view.value.kind === 'depot') return view.value.index + 1 + ' 号库 · 成品接驳'
   return view.value.kind === 'top' ? '物流路网' : '全厂视角'
 })
 
@@ -204,6 +230,17 @@ function togglePresentation() {
         <div class="scene-top">
           <div class="line-title"><Boxes />{{ viewName }}</div>
           <div class="tools">
+            <button v-if="tour" class="present" @click="monitor = !monitor">
+              {{ monitor ? '生产监控' : '企业宣传' }}
+            </button>
+            <button
+              v-else-if="!tracked"
+              title="从选中机床或首台车床跟随工件"
+              class="present"
+              @click="followPart"
+            >
+              <ScanLine />零件追踪
+            </button>
             <button :class="{ active: tour }" class="present" @click="togglePresentation">
               <Presentation />{{ tour ? '退出展播' : '自动展播' }}
             </button>
@@ -213,7 +250,17 @@ function togglePresentation() {
             <button title="复位视角" @click="home"><RotateCcw /></button>
           </div>
         </div>
-        <div v-if="!tour" class="views">
+        <div v-if="tracked" class="views trace">
+          <strong>{{ partName(tracked) }}</strong>
+          <span
+            v-for="(name, i) in processes"
+            :key="name"
+            :class="{ green: tracked.path.length > i }"
+            >{{ tracked.path[i] === undefined ? name : machines[tracked.path[i]].id }}</span
+          >
+          <b>{{ trace }}</b><button title="结束追踪" @click="home"><X /></button>
+        </div>
+        <div v-else-if="!tour" class="views">
           <button :class="{ active: view.kind === 'all' }" @click="home"><Boxes />全厂</button>
           <button :class="{ active: view.kind === 'top' }" @click="focus({ kind: 'top', index: 0 })">
             <Map />俯视
@@ -285,10 +332,51 @@ function togglePresentation() {
         </article>
       </aside>
       <aside class="east">
-        <article class="alerts">
+        <article v-if="tour ? !monitor : metrics" class="performance">
+          <h3>
+            <Activity />生产实绩<button v-if="!tour" @click="metrics = false">
+              实时告警 <ChevronRight /></button
+            ><small v-else>本次运行</small>
+          </h3>
+          <div class="metric-grid">
+            <div>
+              检验件数<strong>{{ results.checked }}</strong>
+            </div>
+            <div>
+              一次合格率<strong class="green">{{ results.quality }}</strong>
+            </div>
+            <div>
+              合格装托<strong>{{ results.packed }}</strong>
+            </div>
+            <div>
+              隔离件数<strong class="amber">{{ results.failed }}</strong>
+            </div>
+          </div>
+          <div class="trend-title">
+            每分钟装托量 · 近 12 分钟 <b>{{ model.output[11] }} 件</b>
+          </div>
+          <div class="bars">
+            <i
+              v-for="(n, i) in model.output"
+              :key="i"
+              :title="n + ' 件'"
+              :style="{ height: Math.max(3, (n * 96) / Math.max(1, ...model.output)) + '%' }"
+            />
+          </div>
+          <div class="trend-title">
+            最近入库
+            <b>{{
+              model.dispatch.lastDelivery
+                ? 'T-' + model.dispatch.lastDelivery.id + ' · 12 件'
+                : '等待交付'
+            }}</b>
+          </div>
+        </article>
+        <article v-else class="alerts">
           <h3>
             <BellRing />{{ history ? '恢复记录' : '实时告警' }} <b>{{ alarms.length }}</b>
-            <button @click="history = !history"><History />{{ history ? '当前' : '历史' }}</button>
+            <button v-if="!tour" @click="metrics = true">实绩</button
+            ><button @click="history = !history"><History />{{ history ? '当前' : '历史' }}</button>
           </h3>
           <div class="alert-list">
             <div v-if="!alarms.length" class="empty">暂无{{ history ? '恢复记录' : '活动告警' }}</div>
@@ -352,7 +440,9 @@ function togglePresentation() {
               设备<strong>{{ selected.id }} · {{ model.production.status(selected) }}</strong>
             </div>
             <div class="pair">
-              工序<strong>{{ selected.line.id }} 线 · {{ selected.process }} · {{ workpiece }}</strong>
+              工序<button class="live" @click="followPart">
+                {{ selected.line.id }} 线 · {{ selected.process }} · {{ workpiece }} <ScanLine />
+              </button>
             </div>
             <div class="pair">
               三色灯<span :class="model.lights[selected.index]"

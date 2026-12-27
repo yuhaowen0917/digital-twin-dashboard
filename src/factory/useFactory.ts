@@ -1,10 +1,11 @@
 import { ref, shallowRef, triggerRef, onMounted, onUnmounted } from 'vue'
 import { Factory } from './simulation'
 import { createView, loadHall, release, type View } from './view'
-import { lines, arms, packersPerLine, processes, perStage, machineGroup } from './layout'
+import { locatePart, tourShot } from './tracking'
+import type { Part } from './production'
 
 export function useFactory() {
-  // 场景每帧读取仿真对象，面板只需每 250 毫秒更新。避免对几何体和设备表做深层代理。
+  // 场景每帧读取仿真对象，面板只需每 100 毫秒更新。避免对几何体和设备表做深层代理。
   const model = shallowRef(new Factory())
   const canvas = ref<HTMLCanvasElement>()
   const markers = ref<HTMLElement>()
@@ -12,6 +13,21 @@ export function useFactory() {
   const playing = ref(true)
   const rate = ref(1)
   const tour = ref(new URLSearchParams(location.search).has('tour'))
+  const tracked = shallowRef<Part>()
+  const trace = ref('')
+  const monitor = ref(false)
+  function trackPart(part: Part) {
+    tour.value = false
+    tracked.value = part
+    follow()
+  }
+  function follow() {
+    if (!tracked.value) return
+    const state = locatePart(model.value, tracked.value)
+    trace.value = state.label
+    if (view.value.kind !== state.view.kind || view.value.index !== state.view.index)
+      focus(state.view, true)
+  }
   const ready = ref(false)
   const error = ref('')
   const full = ref(false)
@@ -21,38 +37,33 @@ export function useFactory() {
     previous = 0,
     lastUpdate = 0,
     time = 0
-  let nextShot = 9,
+  const durations = [12, 8, 10, 15, 10, 16, 12, 10]
+  let nextShot = durations[0],
     shot = 0
 
   function focus(next: View, automatic = false) {
-    if (!automatic) tour.value = false
+    if (!automatic) {
+      tour.value = false
+      tracked.value = undefined
+    }
     view.value = next
     world?.focus(next)
   }
   function toggleTour() {
+    tracked.value = undefined
     tour.value = !tour.value
     if (tour.value) {
       playing.value = true
       rate.value = 1
-      nextShot = time + 9
+      nextShot = time + durations[0]
       shot = 0
     }
     focus({ kind: 'all', index: 0 }, true)
   }
   function changeShot() {
     shot++
-    const line = Math.floor(shot / 6) % lines.length
-    const car = model.value.dispatch.cars.findIndex((c) => c.phase === '运输')
-    const shots: View[] = [
-      { kind: 'all', index: 0 },
-      { kind: 'line', index: line },
-      { kind: 'robot', index: (line * processes.length * perStage) / machineGroup },
-      { kind: 'robot', index: arms.length + line * packersPerLine },
-      { kind: 'car', index: car < 0 ? line : car },
-      { kind: 'machine', index: model.value.active[0]?.machine ?? 0 },
-    ]
-    focus(shots[shot % shots.length], true)
-    nextShot = time + 9
+    focus(tourShot(model.value, shot, monitor.value), true)
+    nextShot = time + durations[shot % durations.length]
   }
   function frame(now: number) {
     // 切回后台标签页后限幅，避免一次推进整段离屏时间。
@@ -62,7 +73,8 @@ export function useFactory() {
       model.value.advance(delta * rate.value)
       time = model.value.production.time
       if (tour.value && time >= nextShot) changeShot()
-      if (now - lastUpdate >= 250) {
+      if (now - lastUpdate >= 100) {
+        follow()
         triggerRef(model)
         lastUpdate = now
       }
@@ -91,6 +103,7 @@ export function useFactory() {
         Array.from(markers.value!.children) as HTMLElement[],
         model.value,
         focus,
+        trackPart,
       )
       world.focus(view.value)
       ready.value = true
@@ -108,6 +121,10 @@ export function useFactory() {
   })
   return {
     model,
+    monitor,
+    tracked,
+    trace,
+    trackPart,
     canvas,
     markers,
     view,

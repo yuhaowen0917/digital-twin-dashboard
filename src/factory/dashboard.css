@@ -395,3 +395,95 @@
     margin: 0 10px;
   }
 }
+.factory .trace {
+  padding: 0.6em 1em;
+  gap: 1em;
+  font-size: 0.94em;
+}
+.trace b,
+.trace strong,
+.performance b {
+  color: var(--aqua);
+}
+.trace span {
+  font-size: 0.88em;
+}
+.factory .trace button {
+  padding: 0.3em;
+}
+.metric-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.7vh 1em;
+  padding: 2vh var(--in);
+  color: var(--dim);
+}
+.metric-grid strong {
+  display: block;
+  color: #eaf9ff;
+  font:
+    600 1.85em Bahnschrift,
+    sans-serif;
+  padding-top: 0.2em;
+}
+.metric-grid .green {
+  color: var(--mint);
+}
+.metric-grid .amber {
+  color: var(--amber);
+}
+.trend-title {
+  display: flex;
+  justify-content: space-between;
+  margin: 1.3vh var(--in);
+  color: var(--dim);
+  font-size: 0.92em;
+}
+.bars {
+  margin: 0 var(--in);
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+  gap: 0.52em;
+  border-bottom: 1px solid #2b6587;
+  background: repeating-linear-gradient(
+    0deg,
+    #22405b66 0px,
+    #22405b66 1px,
+    transparent 1px,
+    transparent 33%
+  );
+}
+.bars i {
+  flex: 1;
+  background: linear-gradient(#36efe3, #1879bc);
+  border-radius: 2px 2px 0 0;
+}
+.factory .details .inside {
+  overflow: auto;
+  scrollbar-width: thin;
+}
+@media (max-width: 1250px) {
+  .factory .trace {
+    gap: 0.52em;
+    font-size: 0.86em;
+  }
+  .factory .tools {
+    font-size: 0.88em;
+  }
+}
+.factory .details .inside {
+  gap: 0.8vh;
+  padding-block: 1.2vh;
+}
+.factory .line-title {
+  padding: 0.25em 0.6em;
+  border-radius: 5px;
+  background: linear-gradient(90deg, #081e35e6, #0f2946aa);
+}
+@media (max-height: 760px) {
+  .factory .details .inside {
+    gap: 0.5vh;
+    padding-block: 1vh;
+  }
+}
