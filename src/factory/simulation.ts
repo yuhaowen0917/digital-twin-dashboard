@@ -209,7 +209,7 @@ export class Factory {
   totals = { green: 0, amber: 0, red: 0 }
 
   constructor() {
-    // 预热 24 分钟，使不同层货位进入轮转，，开屏时在制、在途都带有真实工艺记录。
+    // 预热 24 分钟，使不同层货位进入轮转，开屏时在制、在途都带有真实工艺记录。
     for (let tick = -28800; tick <= 0; tick++) {
       this.production.advance(tick / 20, this.send, this.available)
       this.dispatch.advance()

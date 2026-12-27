@@ -1,3 +1,4 @@
+import { review } from './compound'
 import * as T from 'three'
 import { cuttingTicks, type Part, type Pallet } from './production'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
@@ -25,7 +26,17 @@ import {
 import { location, type Factory, type Signal } from './simulation'
 
 export type View = {
-  kind: 'all' | 'top' | 'line' | 'machine' | 'car' | 'robot' | 'inspection' | 'depot' | 'forklift'
+  kind:
+    | 'all'
+    | 'top'
+    | 'line'
+    | 'machine'
+    | 'car'
+    | 'robot'
+    | 'inspection'
+    | 'depot'
+    | 'forklift'
+    | 'compound'
   index: number
 }
 const v = (x = 0, y = 0, z = 0) => new T.Vector3(x, y, z)
@@ -52,8 +63,10 @@ function softDisc() {
 
 export async function loadHall(factory: Factory) {
   const loader = new GLTFLoader()
-  const [hall, arm, human] = await Promise.all(
-    ['factory', 'robot-arm', 'humanoid'].map((name) => loader.loadAsync('/models/' + name + '.glb')),
+  const [hall, arm, human, compound] = await Promise.all(
+    ['factory', 'robot-arm', 'humanoid', 'compound-amr'].map((name) =>
+      loader.loadAsync('/models/' + name + '.glb'),
+    ),
   )
   const left = hall.scene.getObjectByName('DoorLeft') as T.InstancedMesh
   const right = hall.scene.getObjectByName('DoorRight') as T.InstancedMesh
@@ -99,7 +112,19 @@ export async function loadHall(factory: Factory) {
     },
     hall.scene.getObjectByName('Packers') as T.InstancedMesh,
   )
+  const moveCompounds = robotMotion(
+    hall.scene,
+    compound,
+    lines.map((l) => ({ ...l, z: l.z + review.laneZ })),
+    1,
+    (station) => {
+      const { x, phase } = factory.production.compound(station.index)
+      return { x: station.x + x, phase }
+    },
+    hall.scene.getObjectByName('Compounds') as T.InstancedMesh,
+  )
   return {
+    moveCompounds,
     root: hall.scene,
     moveArms(time: number) {
       if (moveArms(time)) {
@@ -189,7 +214,8 @@ export function createView(
   const industrial = instances('Arms')
   const humans = instances('Packers')
   // 厂房文件单独打开时包含静态姿态，运行时只用于拾取，画面采用带关节动画的实例。
-  humans.visible = industrial.visible = false
+  const compounds = instances('Compounds')
+  compounds.visible = humans.visible = industrial.visible = false
   const vehicles = instances('Vehicles')
   const trucks = instances('Forklifts')
   const forks = instances('ForkCarriages')
@@ -377,7 +403,7 @@ export function createView(
       side: T.DoubleSide,
       depthWrite: false,
     }),
-    packers.length,
+    packers.length + lines.length,
   )
   scan.frustumCulled = false
   scene.add(scan)
@@ -391,9 +417,9 @@ export function createView(
   const pieceIds: Part[] = []
   function moveParts() {
     pieces.count = 0
-    const place = (part: Part, x: number, y: number, z: number) => {
+    const place = (part: Part, x: number, y: number, z: number, angle = 0) => {
       pieceIds[pieces.count] = part
-      pieces.setMatrixAt(pieces.count++, matrix.makeTranslation(x, y, z))
+      pieces.setMatrixAt(pieces.count++, matrix.makeRotationZ(angle).setPosition(x, y, z))
     }
     const flow = factory.production
     scan.count = 0
@@ -422,7 +448,21 @@ export function createView(
     flow.buffers.forEach((queues, index) =>
       queues.forEach((queue, stage) => {
         const line = lines[index]
-        for (const { part, ready, station } of queue) {
+        for (const { part, ready, station, reviewAt } of queue) {
+          if (reviewAt !== undefined) {
+            const pose = flow.compound(index)
+            place(part, line.x + pose.px, pose.py, line.z + pose.pz, pose.angle)
+            if (pose.scanning)
+              scan.setMatrixAt(
+                scan.count++,
+                matrix.makeTranslation(
+                  line.x + pose.px,
+                  pose.py + 0.11,
+                  line.z + pose.pz + 0.27 * Math.sin(flow.time * 10),
+                ),
+              )
+            continue
+          }
           const m = machines[part.path[part.path.length - 1]]
           const start = m.x - 0.42
           const end = line.x + (stage === 1 ? -39.8 : 39.8)
@@ -446,6 +486,7 @@ export function createView(
               start + (dest.x + 1.51 - start) * u,
               1.42 + feed * 0.48,
               z + (dest.z + 1.44 - z) * feed,
+              (T.MathUtils.smoothstep(feed, 0.8, 1) * Math.PI) / 2,
             )
           } else if (elapsed < 12) place(part, start + ((end - start) * elapsed) / 12, 1.42, z)
           else if (elapsed < 18 && stage < 2) place(part, end, 1.42, z + (10.5 * (elapsed - 12)) / 6)
@@ -499,6 +540,7 @@ export function createView(
     trackers.instanceMatrix.needsUpdate = true
     assets.moveArms(t)
     assets.moveHumans(t)
+    assets.moveCompounds(t)
     faultBeacons.count = 0
     const size = Math.max(1.3, 9 / camera.zoom) * (1 + 0.2 * Math.sin(4 * t))
     for (const alert of factory.active) {
@@ -565,6 +607,12 @@ export function createView(
       eye.set(human ? -99 : -196, human ? 141 : 235, 310)
       zoom = human ? 20 : 19
     }
+    if (kind === 'compound') {
+      const line = lines[index]
+      target.set(line.x + factory.production.compound(index).x - 0.32, 1.72, line.z + 11.83)
+      eye.set(-183, 171, 234)
+      zoom = 20
+    }
     if (kind === 'inspection') {
       const p = packers[index]
       target.set(p.x + 1.5, 1.5, p.z - 0.7)
@@ -629,11 +677,16 @@ export function createView(
         vehicles,
         industrial,
         humans,
+        compounds,
         ...Object.values(status),
       ],
       false,
     )[0]
     if (hit?.instanceId === undefined) return
+    if (hit.object === compounds) {
+      onSelect({ kind: 'compound', index: hit.instanceId })
+      return
+    }
     if (hit.object === loads) {
       onPart(palletIds[hit.instanceId].parts[0])
       return

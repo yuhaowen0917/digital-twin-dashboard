@@ -81,7 +81,7 @@
 }
 .factory .asset-count {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   text-align: center;
   align-items: center;
   flex: 1;
@@ -532,4 +532,11 @@
   .factory footer {
     font-size: 0.9em;
   }
+}
+.factory .asset-count button:last-child {
+  color: #63eaff;
+}
+.factory .compound .submit:disabled {
+  opacity: 0.5;
+  cursor: default;
 }

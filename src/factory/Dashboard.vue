@@ -3,6 +3,7 @@ import { computed, ref, triggerRef, watch } from 'vue'
 import {
   LayoutGrid,
   Forklift,
+  Bot,
   Truck,
   Boxes,
   Maximize,
@@ -31,6 +32,7 @@ import {
   Check,
 } from 'lucide-vue-next'
 import { slots, activeStore } from './warehouse'
+import { review } from './compound'
 import { partName } from './production'
 import { clock } from '../line'
 import {
@@ -96,6 +98,21 @@ const route = ref(0)
 const store = computed(() =>
   view.value.kind === 'forklift' ? model.value.dispatch.stores[view.value.index] : undefined,
 )
+const compound = computed(() => {
+  if (view.value.kind !== 'compound') return
+  const { index } = view.value
+  const flow = model.value.production
+  return {
+    ...flow.compound(index),
+    line: lines[index],
+    part: flow.samples[index].active?.part,
+    done: flow.samples[index].done,
+  }
+})
+function showCompound(index = model.value.production.activeCompound()) {
+  dispatching.value = false
+  focus({ kind: 'compound', index })
+}
 const warehouseTotal = computed(() => model.value.dispatch.stores.reduce((n, s) => n + s.occupied, 0))
 function storage(index?: number) {
   dispatching.value = false
@@ -130,7 +147,7 @@ watch(view, (next) => {
     route.value = packers[next.index].line.route
   }
   if (next.kind === 'car') route.value = model.value.dispatch.cars[next.index].route
-  if (next.kind === 'line') route.value = lines[next.index].route
+  if (next.kind === 'line' || next.kind === 'compound') route.value = lines[next.index].route
 })
 const feedback = ref('')
 const signalLabels: Record<Signal, string> = { green: '运行', amber: '换件 / 预警', red: '故障' }
@@ -162,6 +179,7 @@ const viewName = computed(() => {
     const f = model.value.dispatch.stores[view.value.index]
     return f.id + ' · 叉取 AMR · ' + f.phase
   }
+  if (compound.value) return compound.value.line.id + ' 线 · 复合 AMR · ' + compound.value.label
   if (robot.value) return robot.value.line.id + ' 线 · ' + robot.value.name
   if (selected.value) return selected.value.id + ' · ' + selected.value.process
   if (following.value) return following.value.id + ' · ' + following.value.phase
@@ -316,6 +334,9 @@ function togglePresentation() {
             <div>
               <strong>{{ cars.length }}</strong>AGV
             </div>
+            <button title="复合 AMR 取放" @click="showCompound()">
+              <strong>{{ lines.length }}</strong>复合 AMR
+            </button>
           </div>
           <div class="health">
             <div
@@ -429,7 +450,44 @@ function togglePresentation() {
             </div>
           </div>
         </article>
-        <article v-if="store" class="details storage">
+        <article v-if="compound" class="details compound">
+          <h3>
+            <Bot />复合 AMR · 线边抽检<button @click="home" title="关闭"><X /></button>
+          </h3>
+          <div class="inside">
+            <select
+              aria-label="选择复合 AMR"
+              :value="view.index"
+              @change="showCompound(Number(($event.target as HTMLSelectElement).value))"
+            >
+              <option v-for="l in lines" :key="l.id" :value="l.index">
+                {{ l.id }} 线 · 复合 AMR · {{ model.production.compound(l.index).label }}
+              </option>
+            </select>
+            <div class="pair">
+              在检样件<strong>{{ compound.part ? partName(compound.part) : '等待分流' }}</strong>
+            </div>
+            <div class="pair">
+              夹爪状态<strong>{{
+                compound.grip === 1 ? '夹紧' : compound.grip === 0 ? '张开' : '开合中'
+              }}</strong>
+            </div>
+            <div class="pair">
+              任务进度<strong>{{ compound.phase.toFixed(1) }} / {{ review.duration }} s</strong>
+            </div>
+            <div class="pair">
+              累计复测<strong>{{ compound.done }} 件</strong>
+            </div>
+            <button
+              class="submit"
+              :disabled="!compound.part"
+              @click="compound.part && trackPart(compound.part)"
+            >
+              <ScanLine />追踪当前样件
+            </button>
+          </div>
+        </article>
+        <article v-else-if="store" class="details storage">
           <h3>
             <Forklift />成品仓储 · {{ store.route + 1 }} 号库
             <button @click="home" title="关闭"><X /></button>

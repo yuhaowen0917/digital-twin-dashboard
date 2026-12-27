@@ -228,10 +228,11 @@ it('follows one workpiece to a confirmed warehouse receipt and checks all tour s
   )
   expect(part.warehouse).toBe(0)
   expect(part.path.map((index) => machines[index].process)).toEqual(['车削', '铣削', '钻孔'])
-  for (let i = 0; i < 48; i++) {
+  for (let i = 0; i < 54; i++) {
     const view = tourShot(f, i, false)
     expect(view.index).toBeGreaterThanOrEqual(0)
-    if (i % 8 === 7) expect(view.kind).toBe('forklift')
+    if (i % 9 === 5) expect(view).toEqual({ kind: 'compound', index: Math.floor(i / 9) })
+    if (i % 9 === 8) expect(view.kind).toBe('forklift')
   }
   expect(f.production.lastReject?.warehouse).toBeUndefined()
   expect(locatePart(f, f.production.lastReject!).label).toContain('隔离')

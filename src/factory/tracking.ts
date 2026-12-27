@@ -19,6 +19,11 @@ export function locatePart(f: Factory, part: Part): Trace {
   const last = machines[part.path[part.path.length - 1]]
   const batch = flow.buffers[last.line.index][last.stage].find((item) => item.part === part)
   if (batch) {
+    if (batch.reviewAt !== undefined)
+      return {
+        label: last.line.id + ' 线 · 复合 AMR · ' + flow.compound(last.line.index).label,
+        view: { kind: 'compound', index: last.line.index },
+      }
     if (batch.station !== undefined && batch.ready - flow.time < 4)
       return { label: '清洗与光检', view: { kind: 'inspection', index: batch.station } }
     return {
@@ -69,12 +74,13 @@ export function locatePart(f: Factory, part: Part): Trace {
   }
 }
 
+export const shotDurations = [12, 8, 10, 15, 10, 28, 16, 12, 30]
 export function tourShot(f: Factory, shot: number, monitor: boolean): View {
-  const line = lines[Math.floor(shot / 8) % lines.length]
+  const line = lines[Math.floor(shot / shotDurations.length) % lines.length]
   const time = f.production.time
   const stations = packers.filter((p) => p.line === line)
   const next = f.production.buffers[line.index][2].find(
-    (batch) => batch.ready > time && batch.ready - time <= 6,
+    (batch) => batch.reviewAt === undefined && batch.ready > time && batch.ready - time <= 6,
   )
   const bay =
     next?.station !== undefined
@@ -96,6 +102,7 @@ export function tourShot(f: Factory, shot: number, monitor: boolean): View {
     { kind: 'line', index: line.index },
     { kind: 'robot', index: robot < 0 ? arms.findIndex((a) => a.line === line) : robot },
     { kind: 'inspection', index: bay.index },
+    { kind: 'compound', index: line.index },
     { kind: 'robot', index: arms.length + bay.index },
     { kind: 'car', index: car < 0 ? f.dispatch.cars.findIndex((c) => c.route === line.route) : car },
     monitor && alarm

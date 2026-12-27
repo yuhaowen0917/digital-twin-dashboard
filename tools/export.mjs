@@ -1,3 +1,4 @@
+import { compoundAMR } from './compound.mjs'
 import { warehouse } from './warehouse.mjs'
 // 离线打包：同一套几何用于可编辑的单机文件和大屏专用的实例化车间。
 import { fixtures } from './fixtures.mjs'
@@ -266,7 +267,7 @@ box(station, steel, 0, 0.9, 3.94, 3.5, 1.18, 1.66)
 for (let x = -1.5; x <= 1.5; x += 0.3) box(station, black, x, 1.5, 3.94, 0.15, 0.1, 1.64)
 box(station, 0x17768f, 0, 0.105, 6.3, 7, 0.06, 4.2)
 populate('PackingStations', station, packers)
-for (const x of [-34, -12, 12, 34]) {
+for (const x of [-34, -12, 34]) {
   box(cell, steel, x, 0.84, 11.6, 10, 1.6, 1.7)
   box(cell, dark, x, 1.74, 11.6, 10, 0.18, 1.8)
   for (const dx of [-3.3, 0, 3.3]) {
@@ -276,6 +277,7 @@ for (const x of [-34, -12, 12, 34]) {
 }
 populate('ProductionCells', cell, lines)
 await warehouse(populate, save)
+await compoundAMR(populate, save, motion)
 const floor = new T.Group()
 const depth = linePitch * 3
 box(floor, 0x142c44, 0, -1.35, hallCenter, 180, 2.35, depth)

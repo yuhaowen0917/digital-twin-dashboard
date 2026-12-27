@@ -1,3 +1,4 @@
+import { review, compoundPose } from './compound'
 import {
   arms,
   lines,
@@ -22,7 +23,7 @@ export type Part = {
   shipped?: boolean
 }
 export type Pallet = { id: number; parts: Part[] }
-export type Batch = { part: Part; ready: number; station?: number }
+export type Batch = { part: Part; ready: number; station?: number; reviewAt?: number }
 type Tool = {
   current?: Part
   incoming?: Part
@@ -45,6 +46,26 @@ export const partName = (p: Part) => 'P-' + String(p.id).padStart(6, '0')
 export class Production {
   tools: Tool[] = machines.map(() => ({ service: false, blocked: false, remaining: 0 }))
   buffers = lines.map(() => processes.map(() => [] as Batch[]))
+  samples: { active?: Batch; done: number }[] = lines.map(() => ({ done: 0 }))
+  compound(index: number) {
+    const sample = this.samples[index]
+    const phase = sample.active ? Math.min(review.duration, this.time - sample.active.reviewAt!) : 0
+    const pose = compoundPose(phase)
+    return {
+      ...pose,
+      phase,
+      label: !sample.active ? '待命' : phase >= review.duration ? '等待装托' : pose.label,
+    }
+  }
+  activeCompound() {
+    const index = this.samples.findIndex((s) => s.active && this.time - s.active.reviewAt! < 10)
+    return index >= 0
+      ? index
+      : Math.max(
+          0,
+          this.samples.findIndex((s) => s.active),
+        )
+  }
   bays: Bay[] = packers.map(() => ({ parts: [], start: -Infinity, slot: 0, priority: false }))
   issued = 0
   packed = 0
@@ -53,8 +74,9 @@ export class Production {
   lastReject?: Part
   palletCount = 0
   time = 0
-  private nextBay = lines.map(() => 0)
   private stations = lines.map((line) => packers.filter((p) => p.line === line))
+  // 三个车间分区分别从不同装托位开始轮转，错开复测节拍。
+  private nextBay = lines.map((line) => line.route % this.stations[line.index].length)
   private last = arms.map(() => -1)
 
   pose(arm: Arm) {
@@ -140,11 +162,32 @@ export class Production {
     for (const line of lines) {
       const queue = this.buffers[line.index][processes.length - 1]
 
-      while (queue.length && queue[0].ready <= time) {
-        const dest = packers[queue[0].station!]
+      const sample = this.samples[line.index]
+      // 中间工位在光检出口分流。样件继续由原缓存持有，其他工件可直接装托。
+      for (let i = 0; i < queue.length;) {
+        const batch = queue[i]
+        const dest = packers[batch.station!]
+        if (
+          dest.bay === 1 &&
+          !sample.active &&
+          batch.ready > time &&
+          batch.ready - time <= review.divert + 1e-8
+        ) {
+          batch.reviewAt = time
+          batch.ready = time + review.duration
+          sample.active = batch
+        }
         const bay = this.bays[dest.index]
-        if (bay.full || time - bay.start < 10) break
-        const { part } = queue.shift()!
+        if (time < batch.ready || bay.full || time - bay.start < 10) {
+          i++
+          continue
+        }
+        if (sample.active === batch) {
+          sample.done++
+          sample.active = undefined
+        }
+        queue.splice(i, 1)
+        const { part } = batch
         this.inspected++
         // 可复现的抽检不合格场景，隔离件不参与装托。
         if (part.id % 101 === 0) {
