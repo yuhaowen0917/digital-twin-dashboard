@@ -23,6 +23,9 @@ export class Director {
   private sample?: Part
   private pallet?: Pallet
   private part?: Part
+  get currentPart() {
+    return this.part
+  }
   private finished?: number
   speed = 1
   constructor(mode: Mode, now: number) {
@@ -52,11 +55,17 @@ export class Director {
       this.speed = 1
     } else {
       // 等待与长距离移动提速，设备接触、换件和落托恢复原速。
-      this.speed = /等待|待派车|待换件|故障/.test(state.label)
-        ? 6
-        : /加工中|输送中|运输/.test(state.label)
-          ? 2
-          : 1
+      const { kind, index } = state.view
+      this.speed = 1
+      if (kind === 'machine') {
+        const tool = p.tools[index]
+        this.speed = tool.service ? 1 : tool.blocked || !tool.remaining ? 6 : 2
+      } else if (kind === 'car' && f.dispatch.cars[index].phase === '运输') this.speed = 2
+      else if (kind === 'line') this.speed = 2
+      else if (kind === 'robot' && index >= arms.length) {
+        const b = p.bays[index - arms.length]
+        if (b.held !== this.part && !b.full) this.speed = 6
+      }
     }
     return { ...state, label: partName(this.part) + '　·　' + state.label }
   }
@@ -104,7 +113,7 @@ export class Director {
           index,
           eta: c.task ? forward(c.position, dropoff(c.task.station)) / vehicleSpeed : Infinity,
         }))
-        .filter((o) => o.c.phase === '运输' && !o.c.task?.outbound && o.eta < 17)
+        .filter((o) => o.c.phase === '运输' && !o.c.task?.outbound)
       const score = (o: (typeof options)[number]) =>
         Math.abs(o.eta - 9) +
         (o.c.route === line.route ? 0 : 3) +

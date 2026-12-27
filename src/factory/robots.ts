@@ -41,25 +41,29 @@ export function robotMotion<Station extends { x: number; z: number }>(
   )
   const local = new T.Matrix4()
   const world = new T.Matrix4()
-  let previous = -1
-  return (time: number) => {
-    const frame = Math.floor(time * fps)
-    if (frame === previous) return false
-    previous = frame
+  const bounds = new T.Sphere(new T.Vector3(), 7)
+  return (time: number, frustum: T.Frustum) => {
+    let visible = 0
     bases.forEach((base, i) => {
       const { x, phase } = pose(stations[i], time)
       base.setPosition(x, 0.12, stations[i].z)
       // 拾取代理和关节实例使用同一条地轨，确保移动后点选仍对应正确的机器人。
       proxy.setMatrixAt(i, base)
+      // 同一台机器人的所有关节共享剔除结果，保留未裁剪的拾取代理和门联动。
+      bounds.center.set(x, 2, stations[i].z)
+      if (!frustum.intersectsSphere(bounds)) return
       // 循环片段终点与首帧相同。地轨空移时回到首帧，避免残留插值中的工件。
       const sample = phase >= clip.duration ? 0 : Math.min(count - 1, Math.floor(phase * fps))
       batches.forEach((batch, j) => {
         local.fromArray(poses, (sample * parts.length + j) * 16)
-        batch.setMatrixAt(i, world.multiplyMatrices(base, local))
+        batch.setMatrixAt(visible, world.multiplyMatrices(base, local))
       })
+      visible++
     })
     proxy.boundingSphere = null
-    for (const batch of batches) batch.instanceMatrix.needsUpdate = true
-    return true
+    for (const batch of batches) {
+      batch.count = visible
+      batch.instanceMatrix.needsUpdate = true
+    }
   }
 }

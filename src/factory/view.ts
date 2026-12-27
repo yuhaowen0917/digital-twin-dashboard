@@ -2,6 +2,7 @@ import { rackLabels, scanner } from './overlays'
 import { shipping } from './warehouse'
 import { review } from './compound'
 import * as T from 'three'
+import { distantPallet, staticVisibility } from './renderBudget'
 import { cuttingTicks, type Part, type Pallet } from './production'
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js'
 import { robotMotion } from './robots'
@@ -130,10 +131,9 @@ export async function loadHall(factory: Factory) {
   return {
     moveCompounds,
     root: hall.scene,
-    moveArms(time: number) {
-      if (moveArms(time)) {
-        left.instanceMatrix.needsUpdate = right.instanceMatrix.needsUpdate = true
-      }
+    moveArms(time: number, frustum: T.Frustum) {
+      moveArms(time, frustum)
+      left.instanceMatrix.needsUpdate = right.instanceMatrix.needsUpdate = true
     },
     moveHumans,
   }
@@ -167,15 +167,22 @@ export function createView(
   })
   renderer.setPixelRatio(Math.min(1.5, window.devicePixelRatio))
   const scene = new T.Scene()
-  const studio = new RoomEnvironment()
-  const pmrem = new T.PMREMGenerator(renderer)
-  const env = pmrem.fromScene(studio, 0.04, 0.1, 100)
-  scene.environment = env.texture
-  scene.environmentIntensity = 0.34
-  pmrem.dispose()
-  studio.dispose()
+  function lighting() {
+    const studio = new RoomEnvironment()
+    const pmrem = new T.PMREMGenerator(renderer)
+    const env = pmrem.fromScene(studio, 0.04, 0.1, 100)
+    scene.environment = env.texture
+    scene.environmentIntensity = 0.34
+    pmrem.dispose()
+    studio.dispose()
+    return env
+  }
+  let env = lighting()
   const hall = assets.root
   scene.add(hall)
+  const visibility = staticVisibility(hall)
+  const frustum = new T.Frustum()
+  const clip = new T.Matrix4()
   const atlas = nameplates(scene)
   const labels = rackLabels(scene, factory)
   const sector = scanner(scene)
@@ -245,13 +252,22 @@ export function createView(
     source.count + packers.length * (factory.dispatch.stores[0].stock.length + 5),
   )
   scene.add(loads)
+  const farPallet = distantPallet()
+  const visibleBounds = new T.Sphere()
+  function inView(x: number, y: number, z: number, r: number) {
+    visibleBounds.center.set(x, y, z)
+    visibleBounds.radius = r
+    return frustum.intersectsSphere(visibleBounds)
+  }
   const palletIds: Pallet[] = []
   const loadScale = v(palletScale, palletScale, palletScale)
   function showPallet(p: Pallet, x: number, y: number, z: number, angle = 0) {
+    if (!inView(x, y, z, 2.2)) return
     palletIds[loads.count] = p
     loads.setMatrixAt(loads.count++, matrix.makeRotationY(angle).scale(loadScale).setPosition(x, y, z))
   }
   function moveStorage() {
+    loads.geometry = camera.zoom < 3 ? farPallet : source.geometry
     loads.count = 0
     for (const store of factory.dispatch.stores) {
       const x = store.origin.x + store.x,
@@ -458,6 +474,7 @@ export function createView(
   function moveParts() {
     pieces.count = 0
     const place = (part: Part, x: number, y: number, z: number, angle = 0) => {
+      if (!inView(x, y, z, 0.36)) return
       pieceIds[pieces.count] = part
       pieces.setMatrixAt(pieces.count++, matrix.makeRotationZ(angle).setPosition(x, y, z))
     }
@@ -632,9 +649,9 @@ export function createView(
     contact.instanceMatrix.needsUpdate = true
     trackers.instanceColor!.needsUpdate = true
     trackers.instanceMatrix.needsUpdate = true
-    assets.moveArms(t)
-    assets.moveHumans(t)
-    assets.moveCompounds(t)
+    assets.moveArms(t, frustum)
+    assets.moveHumans(t, frustum)
+    assets.moveCompounds(t, frustum)
     faultBeacons.count = 0
     const size = Math.max(1.3, 9 / camera.zoom) * (1 + 0.2 * Math.sin(4 * t))
     for (const alert of factory.active) {
@@ -802,6 +819,7 @@ export function createView(
       false,
     )[0]
     if (hit?.instanceId === undefined) return
+    hit.instanceId = visibility.original(hit.object, hit.instanceId)
     if (hit.object === wheels || hit.object === deck) {
       onSelect({
         kind: 'car',
@@ -856,6 +874,10 @@ export function createView(
     boundaries[0].visible = camera.position.x > controls.target.x - 35
     boundaries[1].visible = camera.position.x < controls.target.x + 35
     boundaries[2].visible = camera.position.z > controls.target.z
+    frustum.setFromProjectionMatrix(
+      clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse),
+    )
+    visibility.update(frustum)
     refreshLamps()
     animate(time)
     renderer.render(scene, camera)
@@ -878,9 +900,34 @@ export function createView(
     disc.dispose()
     atlas.dispose()
     labels.material.map?.dispose()
+    farPallet.dispose()
     release(scene)
     env.dispose()
     renderer.dispose()
   }
-  return { focus, render, dispose }
+  return {
+    focus,
+    render,
+    dispose,
+    restore() {
+      env.dispose()
+      env = lighting()
+      dirty = true
+    },
+    scale(factor: number) {
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5) * factor)
+      dirty = true
+    },
+    stats() {
+      const { render, memory } = renderer.info
+      return {
+        triangles: render.triangles,
+        calls: render.calls,
+        textures: memory.textures,
+        geometries: memory.geometries,
+        width: canvas.width,
+        height: canvas.height,
+      }
+    },
+  }
 }

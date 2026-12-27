@@ -60,6 +60,7 @@ const {
   mode,
   startTour,
   caption,
+  storyPart,
   pacing,
   interaction,
   manualRate,
@@ -70,6 +71,9 @@ const {
   tour,
   toggleTour,
   ready,
+  recovering,
+  performanceLabel,
+  reload,
   error,
   full,
   fullscreen,
@@ -178,7 +182,7 @@ const doorStatus = computed(() => {
 })
 const workpiece = computed(() => {
   const tool = selected.value && model.value.production.tools[selected.value.index]
-  const subject = tracked.value
+  const subject = tracked.value ?? (tour.value ? storyPart.value : undefined)
   const p =
     subject && (subject === tool?.current || subject === tool?.incoming)
       ? subject
@@ -289,7 +293,11 @@ function togglePresentation() {
     <main>
       <section class="scene">
         <canvas ref="canvas" @dblclick="home" @pointerdown="tour = false" @wheel="tour = false" />
-        <div v-if="!ready" class="error">{{ error || '正在加载车间模型…' }}</div>
+        <div v-if="!ready || recovering" class="error" role="status">
+          {{ recovering ? '正在恢复图形环境，已暂停仿真' : error || '正在加载车间模型…' }}
+          <button v-if="error || recovering" @click="reload">重新加载</button>
+        </div>
+        <output v-if="performanceLabel" class="render-stats">{{ performanceLabel }}</output>
         <div ref="markers" v-show="labels" class="markers">
           <button
             v-for="line in lines"
@@ -696,13 +704,14 @@ function togglePresentation() {
             <button
               v-for="car in cars.filter((c) => c.route === route)"
               :key="car.id"
+              :title="car.id + ' · ' + task(car) + ' · ' + car.battery.toFixed(0) + '%'"
               :class="{ chosen: following === car }"
               @click="track(car.index)"
             >
-              <strong>{{ car.id }}</strong><small>{{ task(car) }}</small
-              ><b :class="car.yielding ? 'amber' : car.task ? 'green' : 'cruise'">{{
-                car.charging ? '补能' : car.yielding ? '让行' : car.phase
-              }}</b>
+              <strong>{{ car.id }}</strong><b
+                :class="car.yielding ? 'amber' : car.task ? 'green' : 'cruise'"
+                >{{ car.charging ? '补能' : car.yielding ? '让行' : car.phase }}</b
+              >
             </button>
           </div>
         </article>

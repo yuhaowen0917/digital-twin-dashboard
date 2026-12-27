@@ -1,3 +1,4 @@
+import { ResolutionBudget } from './renderBudget'
 import { activeStore } from './warehouse'
 import { ref, shallowRef, triggerRef, onMounted, onUnmounted } from 'vue'
 import { Factory } from './simulation'
@@ -28,6 +29,7 @@ export function useFactory() {
   const mode = ref<Mode>(
     params.get('tour') === 'story' ? 'story' : params.get('tour') === 'monitor' ? 'monitor' : 'promo',
   )
+  const storyPart = shallowRef<Part>()
   const caption = ref('')
   const pacing = ref(1)
   let director = new Director(mode.value, 0)
@@ -56,6 +58,11 @@ export function useFactory() {
     if (view.value.kind !== state.view.kind || view.value.index !== state.view.index)
       focus(state.view, true)
   }
+  const budget = new ResolutionBudget()
+  const showStats = params.has('stats')
+  const performanceLabel = ref('')
+  let lastSample = 0
+  const recovering = ref(false)
   const ready = ref(false)
   const error = ref('')
   const full = ref(false)
@@ -91,12 +98,57 @@ export function useFactory() {
   }
   function changeShot() {
     const state = director.frame(model.value)
+    storyPart.value = director.currentPart
     caption.value = state.label
     pacing.value = director.speed
     if (view.value.kind !== state.view.kind || view.value.index !== state.view.index)
       focus(state.view, true)
   }
+  function suspend() {
+    cancelAnimationFrame(frameId)
+    previous = 0
+    budget.reset()
+  }
+  function resumeFrames() {
+    suspend()
+    if (!disposed && !recovering.value && !document.hidden && world)
+      frameId = requestAnimationFrame(frame)
+  }
+  function contextLost(e: Event) {
+    e.preventDefault()
+    suspend()
+    recovering.value = true
+  }
+  function contextRestored() {
+    // Three.js 先恢复上下文，然后重建需离屏渲染的环境反射。仿真和当前任务保留在内存中。
+    try {
+      world?.restore()
+      recovering.value = false
+      resumeFrames()
+    } catch {
+      recovering.value = false
+      ready.value = false
+      error.value = '图形资源恢复失败'
+    }
+  }
   function frame(now: number) {
+    if (disposed || recovering.value || document.hidden) return
+    if (playing.value && previous) {
+      if (budget.record((now - previous) / 1000) && params.get('quality') !== 'fixed')
+        world?.scale(budget.scale)
+    } else budget.reset()
+    if (showStats && world && now - lastSample >= 1000) {
+      const stats = world.stats()
+      performanceLabel.value = [
+        playing.value ? (budget.fps ? budget.fps + ' FPS' : '采样中') : '暂停',
+        stats.width + ' × ' + stats.height,
+        stats.calls + ' 批次',
+        Math.round(stats.triangles / 1000) + 'k 三角形',
+        stats.textures + ' 纹理',
+        stats.geometries + ' 几何体',
+      ].join('  ·  ')
+      lastSample = now
+    }
     // 切回后台标签页后限幅，避免一次推进整段离屏时间。
     const delta = previous ? Math.min(0.25, (now - previous) / 1000) : 0
     previous = now
@@ -139,8 +191,11 @@ export function useFactory() {
         trackPart,
       )
       world.focus(view.value)
+      canvas.value!.addEventListener('webglcontextlost', contextLost)
+      canvas.value!.addEventListener('webglcontextrestored', contextRestored)
+      document.addEventListener('visibilitychange', resumeFrames)
       ready.value = true
-      frameId = requestAnimationFrame(frame)
+      resumeFrames()
     } catch (e) {
       error.value = '车间模型加载失败，请检查 GLB 文件和 WebGL 2 支持'
       console.error(e)
@@ -150,6 +205,9 @@ export function useFactory() {
     disposed = true
     document.removeEventListener('fullscreenchange', updateFull)
     cancelAnimationFrame(frameId)
+    document.removeEventListener('visibilitychange', resumeFrames)
+    canvas.value?.removeEventListener('webglcontextlost', contextLost)
+    canvas.value?.removeEventListener('webglcontextrestored', contextRestored)
     world?.dispose()
   })
   return {
@@ -157,6 +215,7 @@ export function useFactory() {
     mode,
     startTour,
     caption,
+    storyPart,
     pacing,
     interaction,
     manualRate,
@@ -170,6 +229,9 @@ export function useFactory() {
     tour,
     toggleTour,
     ready,
+    recovering,
+    performanceLabel,
+    reload: () => location.reload(),
     error,
     full,
     fullscreen,

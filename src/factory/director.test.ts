@@ -25,6 +25,7 @@ it('skips idle sample arms and follows the same shipment across six reels', () =
       }
       f.advance(0.25)
     }
+    expect(id).toBeDefined()
   }
   expect(shots).toBeGreaterThan(0)
   expect(handoffs).toBeGreaterThan(0)
