@@ -25,7 +25,7 @@ type Waypoint = {
   event?: 'pick' | 'place'
 }
 
-// 每个工位有独立的全向叉取 AMR作业区。货叉朝北，沿通道横移，停车后才允许高位举升。
+// 每个工位有独立的全向叉取 AMR 作业区。货叉朝北，沿通道横移，停车后才允许高位举升。
 export class Store {
   readonly stock: (Pallet | undefined)[] = slots.map(() => undefined)
   readonly origin: { x: number; z: number }
@@ -34,6 +34,7 @@ export class Store {
   readonly index: number
   inbound?: Pallet
   job?: Job
+  exitBusy = false
   shipped = 0
   stored = 0
   x = 0
@@ -81,13 +82,17 @@ export class Store {
   }
   private schedule() {
     // 轮转分配货位，出库默认按上架先后；点选的托盘在当前动作完成后优先。
-    if (this.inbound && this.occupied < slots.length && this.requested === undefined) {
+    if (
+      this.inbound &&
+      this.occupied < slots.length &&
+      (this.requested === undefined || this.exitBusy)
+    ) {
       while (this.stock[this.cursor]) this.cursor = (this.cursor + 1) % slots.length
       const slot = this.cursor
       this.cursor = (slot + 1) % slots.length
       this.job = { kind: '入库', slot, pallet: this.inbound, from: receiving, to: slots[slot] }
       this.inbound = undefined
-    } else if (this.requested !== undefined || this.occupied > 3) {
+    } else if (!this.exitBusy && (this.requested !== undefined || this.occupied > 3)) {
       const slot = this.requested ?? this.order[0]
       this.requested = undefined
       this.job = { kind: '出库', slot, pallet: this.stock[slot]!, from: slots[slot], to: shipping }
@@ -132,7 +137,7 @@ export class Store {
     waypoint('落托定位', to.x, inserted, to.height, 0.85, 'place')
     leave(to, false)
   }
-  advance(dt: number) {
+  advance(dt: number, release?: (pallet: Pallet) => void) {
     if (!this.job) this.schedule()
     const job = this.job
     if (!job) return
@@ -165,6 +170,11 @@ export class Store {
       }
     }
     if (!this.moves.length) {
+      // 退叉结束再交给车队。出库口从排队到取托完成保持独占。
+      if (job.kind === '出库' && release) {
+        this.exitBusy = true
+        release(job.pallet)
+      }
       this.job = undefined
       this.cargo = 'source'
     }

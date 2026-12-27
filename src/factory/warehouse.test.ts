@@ -1,3 +1,4 @@
+import { locatePart } from './tracking'
 import { it, expect } from 'vitest'
 import { Store, slots, aisle, inserted } from './warehouse'
 import { lines, packers, palletSize, dropoff, roadPoint, linePitch } from './layout'
@@ -87,8 +88,8 @@ it('accounts for every completed pallet between packing, staging, trucks, racks 
       visible.add(p.id)
     }
     for (const b of f.production.bays) if (b.full) add(b.full)
-    for (const q of f.dispatch.queue) add(q.pallet)
-    for (const c of f.dispatch.cars) if (c.task) add(c.task.pallet)
+    for (const q of f.dispatch.queue) if (!q.outbound) add(q.pallet)
+    for (const c of f.dispatch.cars) if (c.task && !c.task.outbound) add(c.task.pallet)
     let shipped = 0
     for (const s of f.dispatch.stores) {
       shipped += s.shipped
@@ -98,4 +99,40 @@ it('accounts for every completed pallet between packing, staging, trucks, racks 
     }
     expect(visible.size + shipped).toBe(f.production.palletCount)
   }
+})
+
+it('retains each outbound load until the AGV unloads it at its line gate', () => {
+  const f = new Factory(),
+    d = f.dispatch
+  const moved = new Set<number>()
+  const outstanding = () =>
+    d.stores.filter((s) => s.job?.kind === '出库' && s.job.pallet.parts[0].shipped).length +
+    d.queue.filter((t) => t.outbound).length +
+    d.cars.filter((c) => c.task?.outbound).length
+  const count = () => d.stores.reduce((n, s) => n + s.shipped, 0)
+  const baseline = count() - outstanding()
+  for (let i = 0; i < 3000; i++) {
+    f.advance(0.2)
+    const load = d.lastDispatch
+    if (load && !moved.has(load.id)) {
+      expect(load.parts.every((part) => part.shipped && part.dispatched)).toBe(true)
+      expect(locatePart(f, load.parts[0]).view.kind).toBe('gate')
+      moved.add(load.id)
+    }
+    if (i % 5 === 0) {
+      expect(count() - baseline).toBe(d.dispatched + outstanding())
+      for (const s of d.stores) {
+        const waiting =
+          d.queue.filter((t) => t.outbound && t.station === s.index).length +
+          d.cars.filter(
+            (c) =>
+              c.task?.outbound &&
+              c.task.station === s.index &&
+              (c.phase === '取货' || c.phase === '装托'),
+          ).length
+        if (waiting !== Number(s.exitBusy)) throw Error('重复占用 ' + s.id)
+      }
+    }
+  }
+  expect(d.dispatched).toBeGreaterThan(50)
 })

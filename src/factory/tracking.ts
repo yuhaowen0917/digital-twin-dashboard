@@ -42,6 +42,7 @@ export function locatePart(f: Factory, part: Part): Trace {
       view: { kind: 'robot', index: arms.length + bay },
     }
   const pending = f.dispatch.queue.find((task) => task.pallet.parts.includes(part))
+  if (pending?.outbound) return { label: '出库待派车', view: { kind: 'depot', index: pending.station } }
   if (pending)
     return { label: '满托待派车', view: { kind: 'robot', index: arms.length + pending.station } }
   const car = f.dispatch.cars.findIndex((c) => c.task?.pallet.parts.includes(part))
@@ -50,9 +51,11 @@ export function locatePart(f: Factory, part: Part): Trace {
     return {
       label: 'T-' + c.task!.pallet.id + ' · ' + c.id + ' · ' + c.phase,
       view:
-        c.phase === '取货'
-          ? { kind: 'robot', index: arms.length + c.task!.station }
-          : { kind: 'car', index: car },
+        c.task!.outbound && c.phase === '取货'
+          ? { kind: 'depot', index: c.task!.station }
+          : c.phase === '取货'
+            ? { kind: 'robot', index: arms.length + c.task!.station }
+            : { kind: 'car', index: car },
     }
   }
   for (const store of f.dispatch.stores) {
@@ -66,6 +69,8 @@ export function locatePart(f: Factory, part: Part): Trace {
         view: { kind: 'forklift', index: store.index },
       }
   }
+  if (part.dispatched)
+    return { label: part.bin + ' · 已发货', view: { kind: 'gate', index: part.storeIndex! } }
   if (part.warehouse !== undefined)
     return {
       label: part.bin + (part.shipped ? ' · 已出库' : ' · 已入库'),

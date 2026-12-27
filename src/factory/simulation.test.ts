@@ -203,7 +203,7 @@ it('recharges on the return lane before accepting more work', () => {
   car.battery = 12
   car.position = depot - 47
   const positions = d.cars.filter((c) => c.route === 0)
-  positions.forEach((c, i) => (c.position = (depot - 47 + i * 35) % circuit))
+  positions.forEach((c, i) => (c.position = (depot - 47 + (i * circuit) / positions.length) % circuit))
   d.enqueue(0, {
     id: 1,
     parts: Array.from({ length: 12 }, (_, id) => ({ id, born: 0, path: [0, 12, 24] })),

@@ -198,6 +198,7 @@ const viewName = computed(() => {
   if (following.value) return following.value.id + ' · ' + following.value.phase
   if (view.value.kind === 'line') return lines[view.value.index].id + ' 线 · 加工单元'
   if (view.value.kind === 'inspection') return packers[view.value.index].id + ' · 清洗与光检'
+  if (view.value.kind === 'gate') return packers[view.value.index].line.id + ' 线 · 发货口'
   if (view.value.kind === 'depot') return packers[view.value.index].id + ' · 成品货架'
   return view.value.kind === 'top' ? '物流路网' : '全厂视角'
 })
@@ -245,7 +246,21 @@ function acknowledge(alarm: Alarm) {
   model.value.acknowledge(alarm.id)
   triggerRef(model)
 }
+function outbound() {
+  const list = model.value.dispatch.cars
+  const moving = list.findIndex((c) => c.task?.outbound && c.phase === '运输')
+  const car = moving >= 0 ? list[moving] : list.find((c) => c.task?.outbound)
+  const part =
+    car?.task?.pallet.parts[0] ??
+    model.value.dispatch.queue.find((t) => t.outbound)?.pallet.parts[0] ??
+    model.value.dispatch.lastDispatch?.parts[0]
+  if (part) {
+    dispatching.value = false
+    trackPart(part)
+  }
+}
 function task(car: Vehicle) {
+  if (car.task?.outbound) return packers[car.task.station].id + ' → 发货口'
   return car.task
     ? packers[car.task.station].id + ' → ' + (car.route + 1) + ' 号库'
     : car.route + 1 + ' 号环路'
@@ -574,7 +589,7 @@ function togglePresentation() {
             <div class="jobs">
               <div v-for="job in model.dispatch.queue" :key="job.id" class="pair">
                 #{{ job.id }} · {{ packers[job.station].id }} →
-                {{ packers[job.station].line.route + 1 }} 号库
+                {{ job.outbound ? '发货口' : packers[job.station].line.route + 1 + ' 号库' }}
                 <small>{{ job.manual ? '手动' : '自动' }}</small>
               </div>
               <small v-if="!model.dispatch.queue.length">暂无排队任务</small>
@@ -697,7 +712,9 @@ function togglePresentation() {
       <Radio /><strong>物流动态</strong>
       <span class="fact"><Route />{{ cars.filter((c) => c.task).length }} 执行</span>
       <span class="fact">{{ model.dispatch.queue.length }} 排队</span>
-      <span class="fact">{{ completed }} 托已交付</span>
+      <button class="fact live" title="追踪出库发货" @click="outbound">
+        交付 {{ completed }} · 发货 {{ model.dispatch.dispatched }} 托
+      </button>
       <button class="live fact" title="仓储搬运" @click="storage()">
         <Forklift />叉取 AMR · 仓储 {{ warehouseTotal }} / {{ slots.length * packers.length }}
       </button>

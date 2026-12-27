@@ -1,6 +1,6 @@
 import * as T from 'three'
 import { box, cyl, black, steel, dark, white, yellow, cyan, orange } from '../src/models.ts'
-import { rackPitch, shelfLevels, packers, depot, roadPoint } from '../src/factory/layout.ts'
+import { gateX, rackPitch, shelfLevels, packers, depot, roadPoint } from '../src/factory/layout.ts'
 
 // 车身、伸缩门架与货叉分别合批，在浏览器中按同一台叉车的位姿驱动。
 export async function warehouse(populate, save) {
@@ -102,4 +102,18 @@ export async function warehouse(populate, save) {
     if (levels.length > 1) box(zone, 0x2172a1, x, 5.32, 0, 3.43, 0.14, 2.2)
   }
   populate('WarehouseZones', zone, origins)
+  const gate = new T.Group()
+  box(gate, dark, 0, 0.78, 0, 3.14, 1.51, 2.56)
+  for (let j = -5; j <= 5; j++) box(gate, steel, 0, 1.59, j * 0.214, 2.99, 0.14, 0.159)
+  for (const side of [-1, 1]) {
+    box(gate, 0x1e527d, side * 1.51, 1.82, 0.65, 0.16, 3.64, 0.46)
+    box(gate, yellow, side * 1.51, 0.62, 0.65, 0.18, 1.24, 0.48)
+    box(gate, cyan, side * 1.408, 2.58, 0.65, 0.05, 1.11, 0.28)
+  }
+  box(gate, dark, 0, 3.64, 0.65, 3.22, 0.39, 0.5)
+  box(gate, cyan, 0, 3.66, 0.911, 2.62, 0.081, 0.02)
+  const gates = packers
+    .filter((p) => p.bay === 0)
+    .map((p) => ({ x: gateX(p.index), z: origins[p.index].z }))
+  populate('DispatchGates', gate, gates)
 }

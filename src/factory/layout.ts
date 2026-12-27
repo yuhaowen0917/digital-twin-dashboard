@@ -127,6 +127,9 @@ export const laneWidth = 6
 export const circuit = 4 * halfRoad + 2 * laneWidth
 export const depot = 3 * halfRoad + laneWidth
 export const dropoff = (station: number) => depot - packers[station].x
+export const gateX = (station: number) => (packers[station].x > 0 ? 6 : -79.8)
+export const outboundStop = (station: number) => dropoff(station) - 2 * rackPitch
+export const gateStop = (station: number) => depot - gateX(station)
 export const pickup = (station: number) => packers[station].x + halfRoad
 export const vehicleSpeed = 2.4
 export const dwellSeconds = 4
@@ -138,7 +141,8 @@ export const routes = Array.from(new Set(lines.map((line) => line.route)))
 export const fleet = routes.flatMap((route) => {
   const linesOnRoute = lines.filter((line) => line.route === route).length
   const demand = linesOnRoute / palletInterval
-  const count = Math.ceil((circuitSeconds * demand) / 0.8)
+  // 出库车在返程道取托，按半圈额外周转时间预留运力。
+  const count = Math.ceil((circuitSeconds * 1.5 * demand) / 0.8)
   if (circuit / count < spacing) throw new Error('环路容量不足，需拆分物流路线')
   return Array.from({ length: count }, (_, i) => ({ route, position: ((i + 0.35) * circuit) / count }))
 })

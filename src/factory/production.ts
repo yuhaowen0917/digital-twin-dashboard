@@ -21,6 +21,7 @@ export type Part = {
   storeIndex?: number
   bin?: string
   shipped?: boolean
+  dispatched?: boolean
 }
 export type Pallet = { id: number; parts: Part[] }
 export type Batch = { part: Part; ready: number; station?: number; reviewAt?: number }

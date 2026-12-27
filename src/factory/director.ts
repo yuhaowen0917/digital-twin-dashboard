@@ -104,7 +104,7 @@ export class Director {
           index,
           eta: c.task ? forward(c.position, dropoff(c.task.station)) / vehicleSpeed : Infinity,
         }))
-        .filter((o) => o.c.phase === '运输' && o.eta < 17)
+        .filter((o) => o.c.phase === '运输' && !o.c.task?.outbound && o.eta < 17)
       const score = (o: (typeof options)[number]) =>
         Math.abs(o.eta - 9) +
         (o.c.route === line.route ? 0 : 3) +

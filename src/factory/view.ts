@@ -1,4 +1,5 @@
 import { rackLabels, scanner } from './overlays'
+import { shipping } from './warehouse'
 import { review } from './compound'
 import * as T from 'three'
 import { cuttingTicks, type Part, type Pallet } from './production'
@@ -16,6 +17,7 @@ import {
   heading,
   dwellSeconds,
   hallCenter,
+  gateX,
   palletScale,
   packers,
   doorPose,
@@ -35,6 +37,7 @@ export type View = {
     | 'car'
     | 'robot'
     | 'inspection'
+    | 'gate'
     | 'depot'
     | 'forklift'
     | 'compound'
@@ -269,6 +272,11 @@ export function createView(
       }
     }
     for (const task of factory.dispatch.queue) {
+      if (task.outbound) {
+        const { origin } = factory.dispatch.stores[task.station]
+        showPallet(task.pallet, origin.x + shipping.x, shipping.height, origin.z)
+        continue
+      }
       const p = packers[task.station]
       showPallet(task.pallet, p.x, 1.58, p.z + 3.94)
     }
@@ -597,7 +605,19 @@ export function createView(
       if (!car.task) return
       const station = packers[car.task.station]
       const cargo = car.task.pallet
-      if (car.phase === '取货') showPallet(cargo, station.x, 1.58, station.z + 3.94)
+      if (car.task.outbound && (car.phase === '取货' || car.phase === '装托')) {
+        const { origin } = factory.dispatch.stores[station.index]
+        const f = car.phase === '取货' ? 0 : T.MathUtils.smoothstep(u, 0, 0.7)
+        // 出库台先升至接车高度再平移，货叉退出后才由车辆接管托盘。
+        const roll = T.MathUtils.smoothstep(f, 0.35, 1)
+        showPallet(
+          cargo,
+          origin.x + shipping.x,
+          height - (1.75 - shipping.height) * (1 - T.MathUtils.smoothstep(f, 0, 0.35)),
+          origin.z - 3.35 * roll,
+          Math.PI,
+        )
+      } else if (car.phase === '取货') showPallet(cargo, station.x, 1.58, station.z + 3.94)
       else if (car.phase === '装托') {
         const f = T.MathUtils.smoothstep(u, 0, 0.7)
         showPallet(cargo, x, height - 0.17 * (1 - f), z - 2.36 * (1 - f))
@@ -694,6 +714,12 @@ export function createView(
       target.set(p.x + 1.5, 1.5, p.z - 0.7)
       eye.set(140, 290, 180)
       zoom = 17
+    }
+    if (kind === 'gate') {
+      const store = factory.dispatch.stores[index]
+      target.set(gateX(index), 1.3, store.origin.z)
+      eye.set(124, 245, 196)
+      zoom = 10
     }
     if (kind === 'depot') {
       const dock = factory.dispatch.stores[index].origin

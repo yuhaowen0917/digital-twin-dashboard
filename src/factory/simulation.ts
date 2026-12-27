@@ -3,6 +3,8 @@ import { Production, type Pallet } from './production'
 import {
   circuit,
   dropoff,
+  outboundStop,
+  gateStop,
   forward,
   lines,
   machines,
@@ -30,7 +32,7 @@ export type Alarm = {
   ack: boolean
   end?: number
 }
-type Task = { id: number; station: number; manual: boolean; pallet: Pallet }
+type Task = { id: number; station: number; manual: boolean; pallet: Pallet; outbound: boolean }
 type Phase = '巡航' | '取货' | '装托' | '运输' | '卸货'
 export type Vehicle = {
   id: string
@@ -77,6 +79,9 @@ export class Dispatch {
   readonly cars = fleet.map((_, index) => newCar(index))
   queue: Task[] = []
   lastDelivery?: Pallet
+  dispatched = 0
+  lastDispatch?: Pallet
+  private collect = this.stores.map((store) => (p: Pallet) => this.enqueue(store.index, p, false, true))
   private serial = 0
   private readonly before = new Float64Array(fleet.length)
   private readonly ahead: number[] = []
@@ -91,9 +96,9 @@ export class Dispatch {
       order.forEach(({ i }, j) => (this.ahead[i] = order[(j + 1) % order.length].i))
     }
   }
-  enqueue(station: number, pallet: Pallet, manual = false) {
+  enqueue(station: number, pallet: Pallet, manual = false, outbound = false) {
     if (!packers[station] || pallet.parts.length !== palletSize) throw Error('无效的满托任务')
-    const task = { station, pallet, manual, id: ++this.serial }
+    const task = { station, pallet, manual, outbound, id: ++this.serial }
     if (manual) this.queue.unshift(task)
     else this.queue.push(task)
     this.assign()
@@ -104,13 +109,18 @@ export class Dispatch {
       // 同一个接驳点只能有一辆车前往取货，前一车取完离开后下一车才能进位。
       if (
         this.cars.some(
-          (c) => c.task?.station === job.station && (c.phase === '取货' || c.phase === '装托'),
+          (c) =>
+            c.task?.station === job.station &&
+            c.task.outbound === job.outbound &&
+            (c.phase === '取货' || c.phase === '装托'),
         )
       )
         return true
       const available = this.cars.filter((c) => !c.task && c.battery > 18 && c.route === route)
       if (!available.length) return true
-      const eta = (c: Vehicle) => forward(c.position, pickup(job.station)) / vehicleSpeed
+      const eta = (c: Vehicle) =>
+        forward(c.position, job.outbound ? outboundStop(job.station) : pickup(job.station)) /
+        vehicleSpeed
       // 最多容许迟到一个环路出托间隔，在此范围内兼顾班内已完成的搬运量。
       const fastest = Math.min(...available.map(eta))
       const candidates = available.filter((c) => eta(c) <= fastest + palletInterval / 2)
@@ -124,17 +134,25 @@ export class Dispatch {
   }
   private unloadOrDepart(car: Vehicle) {
     if (car.phase === '装托') {
+      if (car.task!.outbound) this.stores[car.task!.station].exitBusy = false
       car.phase = '运输'
     } else {
       car.phase = '巡航'
-      this.lastDelivery = car.task!.pallet
-      this.stores[car.task!.station].inbound = this.lastDelivery
+      const task = car.task!
+      if (task.outbound) {
+        this.lastDispatch = task.pallet
+        this.dispatched++
+        for (const part of task.pallet.parts) part.dispatched = true
+      } else {
+        this.lastDelivery = task.pallet
+        this.stores[task.station].inbound = task.pallet
+        car.completed++
+      }
       car.task = null
-      car.completed++
     }
   }
   advance() {
-    for (const store of this.stores) store.advance(step)
+    for (const store of this.stores) store.advance(step, this.collect[store.index])
     // 同步读取步首里程，防止数组中靠后的车错误利用本步刚腾出的空间。
     const before = this.before
     this.cars.forEach((car, i) => (before[i] = car.position))
@@ -150,7 +168,13 @@ export class Dispatch {
       const remaining = car.task
         ? forward(
             car.position,
-            car.phase === '取货' ? pickup(car.task.station) : dropoff(car.task.station),
+            car.task.outbound
+              ? car.phase === '取货'
+                ? outboundStop(car.task.station)
+                : gateStop(car.task.station)
+              : car.phase === '取货'
+                ? pickup(car.task.station)
+                : dropoff(car.task.station),
           )
         : Infinity
       // 以制动距离限制进站速度，前车间距始终优先于加速度曲线。
@@ -171,7 +195,7 @@ export class Dispatch {
       )
       if (!car.yielding && remaining <= travel) {
         car.speed = 0
-        if (car.phase === '运输' && !this.stores[car.task!.station].freeDock) {
+        if (car.phase === '运输' && !car.task!.outbound && !this.stores[car.task!.station].freeDock) {
           car.yielding = true
           continue
         }
@@ -195,9 +219,10 @@ export class Factory {
   private send = (station: number, pallet: Pallet, priority: boolean) =>
     this.dispatch.enqueue(station, pallet, priority)
   private available = (index: number) =>
-    !this.dispatch.queue.some((j) => j.station === index) &&
+    !this.dispatch.queue.some((j) => !j.outbound && j.station === index) &&
     !this.dispatch.cars.some(
-      (c) => c.task?.station === index && (c.phase === '取货' || c.phase === '装托'),
+      (c) =>
+        c.task?.station === index && !c.task.outbound && (c.phase === '取货' || c.phase === '装托'),
     )
   reserve(index: number) {
     const bay = this.production.bays[index]
@@ -221,6 +246,8 @@ export class Factory {
     this.baseline = { inspected, rejected, packed }
     this.dispatch.cars.forEach((car) => (car.completed = 0))
     this.dispatch.lastDelivery = undefined
+    this.dispatch.lastDispatch = undefined
+    this.dispatch.dispatched = 0
     this.updateAlarms()
     this.updateMachines()
   }
