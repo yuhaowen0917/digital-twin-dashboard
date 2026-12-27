@@ -70,7 +70,7 @@ export async function loadHall(factory: Factory) {
   const loader = new GLTFLoader()
   const [hall, arm, human, compound] = await Promise.all(
     ['factory', 'robot-arm', 'humanoid', 'compound-amr'].map((name) =>
-      loader.loadAsync('/models/' + name + '.glb'),
+      loader.loadAsync(import.meta.env.BASE_URL + 'models/' + name + '.glb'),
     ),
   )
   const left = hall.scene.getObjectByName('DoorLeft') as T.InstancedMesh
