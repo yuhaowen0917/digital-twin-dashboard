@@ -60,7 +60,7 @@ export function useFactory() {
     previous = now
     if (playing.value) {
       model.value.advance(delta * rate.value)
-      time += delta * rate.value
+      time = model.value.production.time
       if (tour.value && time >= nextShot) changeShot()
       if (now - lastUpdate >= 250) {
         triggerRef(model)
@@ -80,7 +80,7 @@ export function useFactory() {
   onMounted(async () => {
     document.addEventListener('fullscreenchange', updateFull)
     try {
-      const hall = await loadHall()
+      const hall = await loadHall(model.value)
       if (disposed) {
         release(hall.root)
         return

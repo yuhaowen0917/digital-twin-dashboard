@@ -1,3 +1,4 @@
+import { Production, type Pallet } from './production'
 import {
   circuit,
   depot,
@@ -12,7 +13,7 @@ import {
   routes,
   vehicleSpeed,
   dwellSeconds,
-  stationPeriod,
+  palletSize,
   palletInterval,
   spacing,
 } from './layout'
@@ -27,7 +28,7 @@ export type Alarm = {
   ack: boolean
   end?: number
 }
-type Task = { id: number; station: number; manual: boolean }
+type Task = { id: number; station: number; manual: boolean; pallet: Pallet }
 type Phase = '巡航' | '取货' | '装托' | '运输' | '卸货'
 export type Vehicle = {
   id: string
@@ -64,6 +65,7 @@ export function location(car: Vehicle) {
 export class Dispatch {
   readonly cars = fleet.map((_, index) => newCar(index))
   queue: Task[] = []
+  lastDelivery?: Pallet
   private serial = 0
   private readonly before = new Float64Array(fleet.length)
   private readonly ahead: number[] = []
@@ -78,18 +80,12 @@ export class Dispatch {
       order.forEach(({ i }, j) => (this.ahead[i] = order[(j + 1) % order.length].i))
     }
   }
-  enqueue(station: number, manual = false) {
-    if (!packers[station]) return false
-    // 自动出托必须逐单入账；只有手工重复提交才合并。
-    if (manual && this.queue.some((job) => job.station === station && job.manual)) return false
-    this.queue.push({ station, manual, id: ++this.serial })
+  enqueue(station: number, pallet: Pallet, manual = false) {
+    if (!packers[station] || pallet.parts.length !== palletSize) throw Error('无效的满托任务')
+    const task = { station, pallet, manual, id: ++this.serial }
+    if (manual) this.queue.unshift(task)
+    else this.queue.push(task)
     this.assign()
-    return true
-  }
-  requestPallets(time: number) {
-    for (const station of packers) {
-      if ((time - station.offset) % stationPeriod === 0) this.enqueue(station.index)
-    }
   }
   private assign() {
     this.queue = this.queue.filter((job) => {
@@ -119,6 +115,8 @@ export class Dispatch {
       car.phase = '运输'
     } else {
       car.phase = '巡航'
+      this.lastDelivery = car.task!.pallet
+      for (const part of this.lastDelivery.parts) part.warehouse = car.route
       car.task = null
       car.completed++
     }
@@ -157,6 +155,17 @@ export class Factory {
   private remainder = 0
   private alarmId = 0
   readonly dispatch = new Dispatch()
+  readonly production = new Production()
+  readonly baseline: { inspected: number; rejected: number; packed: number }
+  readonly output: number[] = Array(12).fill(0)
+  private send = (station: number, pallet: Pallet, priority: boolean) =>
+    this.dispatch.enqueue(station, pallet, priority)
+  reserve(index: number) {
+    const bay = this.production.bays[index]
+    if (!bay || bay.priority) return false
+    bay.priority = true
+    return true
+  }
   readonly active: Alarm[] = []
   readonly history: Alarm[] = []
   readonly lights: Signal[] = machines.map(() => 'green')
@@ -164,13 +173,16 @@ export class Factory {
   totals = { green: 0, amber: 0, red: 0 }
 
   constructor() {
-    // 用两轮错峰出托预热车队。班次交付量只计入开屏后完成的卸货。
-    for (let t = -2 * stationPeriod; t < 0; t++) {
-      this.dispatch.requestPallets(t)
-      for (let tick = 0; tick < 1 / step; tick++) this.dispatch.advance()
+    // 用相同工序预热，开屏时在制、在途都带有真实工艺记录。
+    for (let tick = -12000; tick <= 0; tick++) {
+      this.production.advance(tick / 20, this.send)
+      this.dispatch.advance()
     }
+    const { inspected, rejected, packed } = this.production
+    this.baseline = { inspected, rejected, packed }
     this.dispatch.cars.forEach((car) => (car.completed = 0))
-    this.dispatch.requestPallets(0)
+    this.dispatch.lastDelivery = undefined
+    this.updateAlarms()
     this.updateMachines()
   }
 
@@ -179,12 +191,19 @@ export class Factory {
     while (this.remainder + 1e-9 >= step) {
       this.remainder -= step
       this.ticks++
-      this.dispatch.advance()
-      if (this.ticks % (1 / step) === 0) {
-        this.seconds = this.ticks * step
-        this.updateMachines()
-        this.dispatch.requestPallets(this.seconds)
+      if (this.ticks % 20 === 0) {
+        this.seconds = this.ticks / 20
+        this.updateAlarms()
+        if (this.seconds % 60 === 0) {
+          this.output.shift()
+          this.output.push(0)
+        }
       }
+      const before = this.production.packed
+      this.production.advance(this.ticks / 20, this.send)
+      this.output[11] += this.production.packed - before
+      this.dispatch.advance()
+      this.updateMachines()
     }
   }
 
@@ -193,29 +212,29 @@ export class Factory {
     if (alarm) alarm.ack = true
   }
 
-  private updateMachines() {
+  private updateAlarms() {
     const t = this.seconds
-    // 普通换件等待只显示黄灯。告警具有独立生命周期，确认不会掩盖仍存在的故障。
-    for (const machine of machines) {
-      this.lights[machine.index] =
-        (machine.index * 17 + Math.floor(t / 6)) % (15 + machine.line.index * 3) === 0
-          ? 'amber'
-          : 'green'
-    }
     for (const line of lines) {
       const offset = line.index * 17
       const round = Math.floor((t + offset) / 108)
       const start = round * 108 - offset
       const current = this.active.find((a) => machines[a.machine].line === line)
       if (current && t - current.start >= 93) {
+        this.production.tools[current.machine].blocked = false
         current.end = t
         this.history.unshift(current)
         this.history.length = Math.min(this.history.length, 50)
         this.active.splice(this.active.indexOf(current), 1)
       }
       if (start === t || (!t && t - start < 93)) {
-        const machine = line.index * perLine + ((round * 7 + line.index * 5 + 9) % perLine)
+        let machine = line.index * perLine + ((round * 7 + line.index * 5 + 9) % perLine)
         const red = (round + line.index) % 3 === 0
+        // 故障注入选择未进行换件的工位，避免夹爪在腔内时直接关门。
+        if (red) {
+          while (this.production.tools[machine].service)
+            machine = line.index * perLine + ((machine + 1) % perLine)
+          this.production.tools[machine].blocked = true
+        }
         const message = (red ? faults : warnings)[(round + line.index + line.route) % 3]
         this.active.unshift({
           machine,
@@ -230,6 +249,11 @@ export class Factory {
     this.active.sort(
       (a, b) => Number(b.severity === 'red') - Number(a.severity === 'red') || b.start - a.start,
     )
+  }
+  private updateMachines() {
+    this.production.tools.forEach((tool, i) => {
+      this.lights[i] = tool.remaining > 0 && !tool.service ? 'green' : 'amber'
+    })
     for (const alarm of this.active) this.lights[alarm.machine] = alarm.severity
     this.totals = { green: 0, amber: 0, red: 0 }
     this.running.fill(0)

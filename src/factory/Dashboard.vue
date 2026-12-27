@@ -29,6 +29,7 @@ import {
   PackagePlus,
   Check,
 } from 'lucide-vue-next'
+import { partName } from './production'
 import { clock } from '../line'
 import {
   lines,
@@ -39,7 +40,8 @@ import {
   packersPerLine,
   processes,
   routes,
-  stationPeriod,
+  doorPose,
+  machineGroup,
 } from './layout'
 import { useFactory } from './useFactory'
 import type { Vehicle, Alarm, Signal } from './simulation'
@@ -85,7 +87,7 @@ watch(view, (next) => {
   if (next.kind === 'line') route.value = lines[next.index].route
 })
 const feedback = ref('')
-const signalLabels: Record<Signal, string> = { green: '运行', amber: '待机 / 预警', red: '故障' }
+const signalLabels: Record<Signal, string> = { green: '运行', amber: '换件 / 预警', red: '故障' }
 const totals = computed(() => model.value.totals)
 const utilization = computed(() => ((totals.value.green / machines.length) * 100).toFixed(1))
 const alarms = computed(() => (history.value ? [...model.value.history] : [...model.value.active]))
@@ -94,6 +96,19 @@ const completed = computed(() => cars.value.reduce((sum, car) => sum + car.compl
 const selected = computed(() =>
   view.value.kind === 'machine' ? machines[view.value.index] : undefined,
 )
+const doorStatus = computed(() => {
+  const m = selected.value
+  const index = m ? Math.floor(m.index / machineGroup) : robot.value?.index
+  if (index === undefined || !arms[index]) return ''
+  const { target, phase } = model.value.production.pose(arms[index])
+  if (m) return target === m ? doorPose(phase).label : '已关闭'
+  return target ? target.id + ' · ' + doorPose(phase).label : '移位中 · 已关闭'
+})
+const workpiece = computed(() => {
+  const tool = selected.value && model.value.production.tools[selected.value.index]
+  const p = tool?.current ?? tool?.incoming
+  return p ? partName(p) : '待料'
+})
 const currentAlarm = computed(() => model.value.active.find((a) => a.machine === selected.value?.index))
 const following = computed(() => (view.value.kind === 'car' ? cars.value[view.value.index] : undefined))
 const viewName = computed(() => {
@@ -138,8 +153,8 @@ function logistics() {
 }
 function addTask() {
   const station = packers[selectedStation.value]
-  const added = model.value.dispatch.enqueue(station.index, true)
-  feedback.value = station.id + (added ? ' 取托任务已受理' : ' 已有手动任务排队')
+  const added = model.value.reserve(station.index)
+  feedback.value = station.id + (added ? ' 下一满托已优先预约' : ' 已预约')
   route.value = station.line.route
   triggerRef(model)
 }
@@ -313,8 +328,8 @@ function togglePresentation() {
                 </option>
               </select>
             </label>
-            <button class="submit" @click="addTask"><Truck />追加取托任务</button>
-            <div role="status">{{ feedback || '按到达时间和已完成托数派车' }}</div>
+            <button class="submit" @click="addTask"><Truck />优先预约下一满托</button>
+            <div role="status">{{ feedback || '满 12 件后自动派车' }}</div>
             <div class="pair">
               排队中<strong>{{ model.dispatch.queue.length }} 单</strong>
             </div>
@@ -334,15 +349,18 @@ function togglePresentation() {
           </h3>
           <div class="inside">
             <div class="pair">
-              设备<strong>{{ selected.id }}</strong>
+              设备<strong>{{ selected.id }} · {{ model.production.status(selected) }}</strong>
             </div>
             <div class="pair">
-              工序<strong>{{ selected.line.id }} 线 · {{ selected.process }}</strong>
+              工序<strong>{{ selected.line.id }} 线 · {{ selected.process }} · {{ workpiece }}</strong>
             </div>
             <div class="pair">
               三色灯<span :class="model.lights[selected.index]"
                 ><i /> {{ signalLabels[model.lights[selected.index]] }}</span
               >
+            </div>
+            <div class="pair">
+              防护门<strong>{{ doorStatus }}</strong>
             </div>
             <div class="pair">
               当前告警<strong>{{ currentAlarm?.message || '无' }}</strong>
@@ -387,7 +405,12 @@ function togglePresentation() {
               >
             </div>
             <div class="pair" v-else>
-              出托间隔<strong>{{ stationPeriod }} 秒</strong>
+              装托进度<strong
+                >{{ model.production.bays[robot.index - arms.length].parts.length }} / 12 件</strong
+              >
+            </div>
+            <div v-if="doorStatus" class="pair">
+              防护门<strong>{{ doorStatus }}</strong>
             </div>
             <button class="submit" @click="focus({ kind: 'line', index: robot.line.index })">
               查看产线

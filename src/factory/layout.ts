@@ -34,6 +34,17 @@ export type Machine = (typeof machines)[number]
 export const taktSeconds = 48
 export const palletSize = 12
 export const armService = 10
+export const doorTravel = 0.84
+const doorSeconds = 0.75
+
+// 开关门占用换件首尾的停靠时间。空移时相位固定在末帧，所有门保持关闭。
+export function doorPose(phase: number) {
+  const t = Math.max(0, Math.min(1, phase / doorSeconds, (armService - phase) / doorSeconds))
+  const open = t * t * (3 - 2 * t)
+  const label =
+    open === 0 ? '已关闭' : open === 1 ? '已开启' : phase < doorSeconds ? '开启中' : '关闭中'
+  return { open, label }
+}
 export const railSpeed = 2.5
 // smoothstep 峰速是均速的 1.5 倍。加一台机床须同时计入多一次换件及一个往返机距。
 const extraTravelTime = (2 * machinePitch * 1.5) / railSpeed
@@ -65,7 +76,9 @@ export type Arm = (typeof arms)[number]
 
 // 每组从左到右服务三台，再空移回首台。三次平滑移动的峰值速度均不超过轨道速度。
 export function railPose(arm: Arm, time: number) {
-  const cycle = (time + arm.served[0].index * 1.3) % taktSeconds
+  const cycle =
+    ((Math.round((time + arm.served[0].index * 1.3) * 1e6) % (taktSeconds * 1e6)) / 1e6 + taktSeconds) %
+    taktSeconds
   const travel = taktSeconds - armService * arm.served.length
   let start = 0
   for (const [index, machine] of arm.served.entries()) {
@@ -75,14 +88,15 @@ export function railPose(arm: Arm, time: number) {
         ? travel
         : (travel * Math.abs(next.x - machine.x)) / (2 * (arm.right - arm.left))
     const end = start + armService + duration
-    if (cycle <= end) {
+    if (cycle < end) {
       const p = Math.max(0, (cycle - start - armService) / duration)
       const x = machine.x - 0.42 + (next.x - machine.x) * p * p * (3 - 2 * p)
-      return { x, phase: Math.min(cycle - start, armService) }
+      const phase = Math.min(cycle - start, armService)
+      return { x, phase, target: phase < armService ? machine : undefined }
     }
     start = end
   }
-  return { x: arm.left, phase: 0 }
+  return { x: arm.left, phase: 0, target: undefined }
 }
 
 // 装托区按不超过 85% 的目标利用率配置；3 条支路各有独立装托台和道路接驳点。

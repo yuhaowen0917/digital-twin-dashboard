@@ -1,4 +1,5 @@
 import * as T from 'three'
+import { cuttingTicks, type Part } from './production'
 import { robotMotion } from './robots'
 import { nameplates } from './signage'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
@@ -12,8 +13,9 @@ import {
   halfRoad,
   laneWidth,
   packers,
-  railPose,
-  stationPeriod,
+  doorPose,
+  doorTravel,
+  conveyorDistance,
   palletSize,
   routes,
 } from './layout'
@@ -42,17 +44,39 @@ function softDisc() {
   return new T.CanvasTexture(canvas)
 }
 
-export async function loadHall() {
+export async function loadHall(factory: Factory) {
   const loader = new GLTFLoader()
   const [hall, arm, human] = await Promise.all(
     ['factory', 'robot-arm', 'humanoid'].map((name) => loader.loadAsync('/models/' + name + '.glb')),
   )
+  const left = hall.scene.getObjectByName('DoorLeft') as T.InstancedMesh
+  const right = hall.scene.getObjectByName('DoorRight') as T.InstancedMesh
+  // 窗和门共享同一实例矩阵，材质按透明与不透明分开排序。
+  for (const [name, leaf] of [
+    ['WindowLeft', left],
+    ['WindowRight', right],
+  ] as const) {
+    const pane = hall.scene.getObjectByName(name) as T.InstancedMesh
+    pane.instanceMatrix = leaf.instanceMatrix
+  }
+  const matrix = new T.Matrix4()
+  for (const leaf of [left, right]) leaf.instanceMatrix.setUsage(T.DynamicDrawUsage)
   const moveArms = robotMotion(
     hall.scene,
     arm,
     arms,
     1.12,
-    railPose,
+    (station) => {
+      // 与关节共用采样时刻。每次写回整组，跳帧或跨周期也不会留下未关闭的门。
+      const pose = factory.production.pose(station)
+      const travel = doorTravel * doorPose(pose.phase).open
+      for (const m of station.served) {
+        const offset = pose.target === m ? travel : 0
+        left.setMatrixAt(m.index, matrix.makeTranslation(m.x - offset, 0, m.z))
+        right.setMatrixAt(m.index, matrix.makeTranslation(m.x + offset, 0, m.z))
+      }
+      return pose
+    },
     hall.scene.getObjectByName('Arms') as T.InstancedMesh,
   )
   const moveHumans = robotMotion(
@@ -60,13 +84,24 @@ export async function loadHall() {
     human,
     packers,
     1.35,
-    (station, time) => ({
-      x: station.x,
-      phase: (time + stationPeriod - station.offset) % (stationPeriod / palletSize),
-    }),
+    (station) => {
+      const bay = factory.production.bays[station.index]
+      return {
+        x: station.x,
+        phase: bay.slot * 10 + Math.min(9.91, factory.production.time - bay.start),
+      }
+    },
     hall.scene.getObjectByName('Packers') as T.InstancedMesh,
   )
-  return { root: hall.scene, moveArms, moveHumans }
+  return {
+    root: hall.scene,
+    moveArms(time: number) {
+      if (moveArms(time)) {
+        left.instanceMatrix.needsUpdate = right.instanceMatrix.needsUpdate = true
+      }
+    },
+    moveHumans,
+  }
 }
 export function release(root: T.Object3D) {
   const materials = new Set<T.Material>()
@@ -138,6 +173,7 @@ export function createView(
     return mesh
   }
   const equipment = instances('Machines')
+  const doors = [instances('DoorLeft'), instances('DoorRight')]
   const industrial = instances('Arms')
   const humans = instances('Packers')
   // 厂房文件单独打开时包含静态姿态，运行时只用于拾取，画面采用带关节动画的实例。
@@ -196,8 +232,8 @@ export function createView(
   scene.add(rings)
   let lastState = -1
   function refreshLamps() {
-    if (lastState === factory.seconds) return
-    lastState = factory.seconds
+    if (lastState === factory.production.time) return
+    lastState = factory.production.time
     rings.count = 0
     for (const m of machines) {
       const signal = factory.lights[m.index]
@@ -254,7 +290,102 @@ export function createView(
     batch.instanceMatrix.setUsage(T.DynamicDrawUsage)
     batch.frustumCulled = false
   }
+  // 已落位的工件和输送件共用一次实例绘制，机械手放开后再接管显示。
+  const pieces = new T.InstancedMesh(
+    new T.LatheGeometry(
+      [
+        [0.1, -0.21],
+        [0.205, -0.21],
+        [0.22, 0.18],
+        [0.22, 0.21],
+        [0.1, 0.21],
+        [0.1, -0.21],
+      ].map(([r, h]) => new T.Vector2(r, h)),
+      16,
+    ),
+    new T.MeshStandardMaterial({ color: 0xd3ecff, metalness: 0.52, roughness: 0.29 }),
+    packers.length * palletSize + machines.length * 4,
+  )
+  pieces.frustumCulled = false
+  scene.add(pieces)
+  const cutters = new T.InstancedMesh(
+    new T.BoxGeometry(0.12, 0.94, 0.08),
+    new T.MeshStandardMaterial({ color: 0xf7cd76, metalness: 0.45 }),
+    machines.length,
+  )
+  cutters.frustumCulled = false
+  scene.add(cutters)
+  const pieceIds: Part[] = []
+  function moveParts() {
+    pieces.count = 0
+    const place = (part: Part, x: number, y: number, z: number) => {
+      pieceIds[pieces.count] = part
+      pieces.setMatrixAt(pieces.count++, matrix.makeTranslation(x, y, z))
+    }
+    const flow = factory.production
+    cutters.count = 0
+    for (const m of machines) {
+      const tool = flow.tools[m.index]
+      if (tool.service || !tool.current) continue
+      place(tool.current, m.x - 0.42, 1.76, m.z + 1.47)
+      if (!tool.remaining) continue
+      // 主轴依据剩余加工时间推进，故障时进给和旋转一同冻结。
+      const progress = 1 - tool.remaining / cuttingTicks
+      const depth =
+        Math.min(1, progress * 8, (1 - progress) * 8) * (0.84 + 0.06 * Math.sin(progress * 32))
+      cutters.setMatrixAt(
+        cutters.count++,
+        matrix.makeRotationY(progress * 390).setPosition(m.x - 0.42, 3.3 - depth, m.z + 1.47),
+      )
+    }
+    cutters.instanceMatrix.needsUpdate = true
+    flow.bays.forEach((bay, index) => {
+      const p = packers[index]
+      bay.parts.forEach((item, i) =>
+        place(item, p.x - 1.77 + (i % 4) * 0.62, 1.85, p.z + 0.94 + Math.floor(i / 4) * 0.65),
+      )
+    })
+    flow.buffers.forEach((queues, index) =>
+      queues.forEach((queue, stage) => {
+        const line = lines[index]
+        for (const { part, ready, station } of queue) {
+          const m = machines[part.path[part.path.length - 1]]
+          const start = m.x - 0.42
+          const end = line.x + (stage === 1 ? -39.8 : 39.8)
+          const elapsed = flow.time - ready + (stage === 2 ? 12 : 18)
+          const z = m.z + conveyorDistance
+          if (station !== undefined) {
+            const dest = packers[station]
+            const u = Math.min(1, elapsed / 8)
+            const feed = Math.min(1, Math.max(0, (elapsed - 8) / 4))
+            place(
+              part,
+              start + (dest.x + 1.51 - start) * u,
+              1.42 + feed * 0.48,
+              z + (dest.z + 1.44 - z) * feed,
+            )
+          } else if (elapsed < 12) place(part, start + ((end - start) * elapsed) / 12, 1.42, z)
+          else if (elapsed < 18 && stage < 2) place(part, end, 1.42, z + (10.5 * (elapsed - 12)) / 6)
+        }
+      }),
+    )
+    for (const arm of arms) {
+      const { target, phase, x } = flow.pose(arm)
+      if (!target || phase < 4.7 || phase > 5.3) continue
+      const next = flow.tools[target.index].incoming
+      if (next)
+        place(
+          next,
+          x + (target.stage === 1 ? 1 : -1) * (5.3 - phase) * 2,
+          1.42,
+          target.z + conveyorDistance,
+        )
+    }
+    pieces.boundingSphere = null
+    pieces.instanceMatrix.needsUpdate = true
+  }
   function animate(t: number) {
+    moveParts()
     for (let i = 0; i < pulse.count; i++) {
       const s = (((i % 26) * circuit) / 26 + t * 6) % circuit
       const { x, z } = roadPoint(Math.floor(i / 26), s)
@@ -342,9 +473,9 @@ export function createView(
     if (kind === 'robot') {
       const human = index >= arms.length
       const p = human ? packers[index - arms.length] : arms[index]
-      target.set(human ? p.x : railPose(arms[index], t).x, 2, p.z + (human ? 1 : 0))
-      eye.set(-99, human ? 141 : 215, 310)
-      zoom = human ? 20 : 13
+      target.set(human ? p.x : factory.production.pose(arms[index]).x, 2, p.z + (human ? 1 : -0.7))
+      eye.set(human ? -99 : -196, human ? 141 : 235, 310)
+      zoom = human ? 20 : 19
     }
     if (kind === 'car') {
       const p = location(factory.dispatch.cars[index])
@@ -378,7 +509,16 @@ export function createView(
     // 车辆每帧改变位置，拾取前更新实例包围球，避免首次点击后缓存旧范围。
     vehicles.computeBoundingSphere()
     const hit = ray.intersectObjects(
-      [equipment, vehicles, industrial, humans, ...Object.values(status)],
+      [
+        equipment,
+        ...doors,
+        instances('WindowLeft'),
+        instances('WindowRight'),
+        vehicles,
+        industrial,
+        humans,
+        ...Object.values(status),
+      ],
       false,
     )[0]
     if (hit?.instanceId === undefined) return

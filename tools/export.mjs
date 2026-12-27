@@ -112,7 +112,9 @@ function populate(name, root, points, scale = 1) {
   hall.add(mesh)
 }
 const machine = new T.Group()
-const door = cnc(machine, machine, 0, 0, 0, false)
+const leaves = new T.Group()
+machine.add(leaves)
+const door = cnc(machine, leaves, 0, 0, 0, false)
 // 单机文件保留三段灯罩。整厂将各颜色单独实例化，便于逐台点亮。
 const tower = new T.Group()
 const lenses = [0xe94546, 0xffb127, 0x24ce81]
@@ -121,6 +123,16 @@ machine.add(tower)
 await save('cnc', machine, [motion(machine, 8, (t) => door(t / 8))])
 machine.remove(tower)
 door(0.5)
+machine.remove(leaves)
+for (const [i, side] of ['Left', 'Right'].entries()) {
+  const leaf = leaves.children[i]
+  const pane = leaf.children[0].children.find((child) => child.userData.window)
+  const windowGroup = new T.Group()
+  windowGroup.attach(pane)
+  populate('Door' + side, leaf, machines)
+  populate('Window' + side, windowGroup, machines)
+  hall.getObjectByName('Window' + side).material = pane.material
+}
 populate('Machines', machine, machines)
 for (const [i, name] of ['Red', 'Amber', 'Green'].entries()) {
   const lamp = new T.Group()
@@ -130,7 +142,7 @@ for (const [i, name] of ['Red', 'Amber', 'Green'].entries()) {
 const robot = new T.Group()
 const poseArm = arm(robot, 0, 0, true)
 await save('robot-arm', robot, [motion(robot, armService, poseArm)])
-poseArm(1.8)
+poseArm(0)
 populate(
   'Arms',
   robot,
@@ -142,8 +154,8 @@ const human = new T.Group()
 const rig = new T.Group()
 human.add(rig)
 rig.position.set(5.13, 0, -1.53)
-const poseHuman = humanoid(rig)
-await save('humanoid', human, [motion(human, 10, (t) => poseHuman(t, 1))])
+const poseHuman = humanoid(rig, true)
+await save('humanoid', human, [motion(human, 120, (t) => poseHuman(t % 10, Math.floor(t / 10) % 12))])
 poseHuman(4.5)
 populate('Packers', human, packers, 1.35)
 const truck = new T.Group()

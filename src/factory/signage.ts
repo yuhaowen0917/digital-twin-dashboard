@@ -23,7 +23,7 @@ export function nameplates(scene: T.Scene) {
     const row = Math.floor(m.index / perStage)
     ctx.fillText(m.id, (col + 0.5) * w, row * h + 30)
     const left = m.x - 1.25
-    const front = m.z + 2.055
+    const front = m.z + 1.98
     const offset = positions.length / 3
     for (const [x, y] of [
       [0, 0],
@@ -31,7 +31,7 @@ export function nameplates(scene: T.Scene) {
       [1, 1],
       [0, 1],
     ]) {
-      positions.push(left + x * 1.66, 2.95 + y * 0.32, front)
+      positions.push(left + x * 1.66, 3.32 + y * 0.32, front)
       uv.push((col + x) / perStage, 1 - (row + 1 - y) / rows)
     }
     triangles.push(offset, offset + 1, offset + 2, offset, offset + 2, offset + 3)

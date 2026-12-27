@@ -44,14 +44,15 @@ export function robotMotion<Station extends { x: number; z: number }>(
   let previous = -1
   return (time: number) => {
     const frame = Math.floor(time * fps)
-    if (frame === previous) return
+    if (frame === previous) return false
     previous = frame
     bases.forEach((base, i) => {
       const { x, phase } = pose(stations[i], time)
       base.setPosition(x, 0.12, stations[i].z)
       // 拾取代理和关节实例使用同一条地轨，确保移动后点选仍对应正确的机器人。
       proxy.setMatrixAt(i, base)
-      const sample = Math.min(count - 1, Math.floor(phase * fps))
+      // 循环片段终点与首帧相同。地轨空移时回到首帧，避免残留插值中的工件。
+      const sample = phase >= clip.duration ? 0 : Math.min(count - 1, Math.floor(phase * fps))
       batches.forEach((batch, j) => {
         local.fromArray(poses, (sample * parts.length + j) * 16)
         batch.setMatrixAt(i, world.multiplyMatrices(base, local))
@@ -59,5 +60,6 @@ export function robotMotion<Station extends { x: number; z: number }>(
     })
     proxy.boundingSphere = null
     for (const batch of batches) batch.instanceMatrix.needsUpdate = true
+    return true
   }
 }

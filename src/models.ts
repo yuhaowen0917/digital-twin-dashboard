@@ -100,20 +100,37 @@ export function cnc(p: Parent, moving: Parent, x: number, z: number, angle: numb
   const g = group(p, x, 0, z)
   g.rotation.y = angle
   box(g, black, 0, 0.25, 0, 5.15, 0.5, 3.1, 0.08)
-  box(g, white, 0, 1.93, 0, 5.25, 3.16, 3.12, 0.11)
-  box(g, black, -0.42, 1.92, 1.58, 3.54, 2.82, 0.12)
-  const chamber = group(moving, x, 0, z)
-  chamber.rotation.y = angle
-  box(g, steel, -0.42, 1.25, 1.72, 1.34, 0.23, 0.2)
-  cyl(g, steel, -0.42, 2.6, 1.75, 0.19, 0.76)
-  cyl(g, cyan, -0.42, 2.19, 1.75, 0.13, 0.08)
-  cyl(g, steel, -0.42, 1.54, 1.75, 0.18, 0.32)
+  // 将正面拆为后壁、立柱和横梁，留出夹爪伸入与夹具定位所需的腔体。
+  box(g, white, 0, 1.93, -0.38, 5.25, 3.16, 2.36, 0.08)
+  box(g, black, -0.42, 1.92, 0.84, 3.54, 2.82, 0.12)
+  box(g, white, -2.4, 1.93, 1.17, 0.45, 3.16, 0.78)
+  box(g, white, 1.98, 1.93, 1.17, 1.29, 3.16, 0.78)
+  box(g, white, -0.42, 3.39, 1.17, 3.54, 0.24, 0.78)
+  box(g, steel, -0.42, 1.25, 1.29, 1.34, 0.23, 0.8)
+  cyl(g, steel, -0.42, 3.09, 1.47, 0.19, 0.4)
+  cyl(g, cyan, -0.42, 2.85, 1.47, 0.13, 0.08)
+  cyl(g, steel, -0.42, 1.46, 1.47, 0.18, 0.18)
   const doors = [-1, 1].map((side) => {
+    const chamber = group(moving, x, 0, z)
+    chamber.rotation.y = angle
     const g = group(chamber, 0, 0, 0.28)
     const dx = side * 0.84 - 0.42
-    box(g, 0xaabbce, dx, 1.93, 1.67, 1.64, 2.7, 0.1)
-    box(g, dark, dx, 2.2, 1.74, 1.24, 1.56, 0.08, 0.04)
-    box(g, 0x194562, dx, 2.2, 1.79, 1.05, 1.37, 0.04)
+    // 观察孔由实体边框组成，窗玻璃在整厂导出时单独合批。
+    box(g, 0xaabbce, dx, 0.98, 1.67, 1.64, 0.8, 0.1)
+    box(g, 0xaabbce, dx, 3.12, 1.67, 1.64, 0.32, 0.1)
+    for (const edge of [-1, 1]) {
+      box(g, 0xaabbce, dx + edge * 0.735, 2.17, 1.67, 0.17, 1.58, 0.1)
+      box(g, dark, dx + edge * 0.643, 2.17, 1.74, 0.09, 1.58, 0.08)
+      box(g, dark, dx, 2.17 + edge * 0.765, 1.74, 1.27, 0.075, 0.08)
+    }
+    const glass = box(g, 0x194562, dx, 2.17, 1.72, 1.23, 1.48, 0.025)
+    glass.material = new T.MeshStandardMaterial({
+      color: 0x327493,
+      transparent: true,
+      opacity: 0.38,
+      depthWrite: false,
+    })
+    glass.userData.window = true
     box(g, 0x528ba3, dx, 2.76, 1.82, 0.97, 0.06, 0.02)
     box(g, black, side * 0.12 - 0.42, 1.9, 1.85, 0.07, 0.89, 0.1)
     box(g, cyan, dx, 1.21, 1.74, 1.46, 0.039, 0.04)
@@ -148,8 +165,8 @@ export function cnc(p: Parent, moving: Parent, x: number, z: number, angle: numb
   return (progress: number) => {
     const open =
       1 - T.MathUtils.smoothstep(progress, 0, 0.12) + T.MathUtils.smoothstep(progress, 0.9, 1)
-    doors[0].position.x = -open * 0.44
-    doors[1].position.x = open * 0.44
+    doors[0].position.x = -open * 0.84
+    doors[1].position.x = open * 0.84
   }
 }
 const up = v(0, 1, 0)
@@ -180,6 +197,7 @@ export function arm(p: Parent, x: number, z: number, transfer = false) {
   const tool = joints[2]
   cyl(tool, dark, 0, -0.25, 0, 0.19, 0.29)
   const fingers = [-1, 1].map((s) => box(tool, steel, s * 0.17, -0.53, 0, 0.08, 0.34, 0.16))
+  const part = transfer ? sleeve(pivot) : null
   return (t: number) => {
     const a = (t * pi) / 7
     pivot.rotation.y = (x > 7 ? -2.39 : pi) + Math.sin(a) * 0.82
@@ -189,11 +207,13 @@ export function arm(p: Parent, x: number, z: number, transfer = false) {
     if (transfer) {
       // 轨道工位面向机床、背靠输送带。抬腕后转向，按两段连杆的固定长度求肘点。
       const smooth = T.MathUtils.smoothstep
-      const towardBelt = smooth(t, 1.5, 4.2) - smooth(t, 5.8, 8.5)
-      const machine = smooth(t, 0, 1) - smooth(t, 1.5, 2.6) + smooth(t, 7.4, 8.5) - smooth(t, 9, 10)
+      const towardBelt = smooth(t, 2.6, 4.15) - smooth(t, 5.85, 7.4)
+      // 先等门全开，再沿门中心线进退。回转必须在手腕离开门框后开始。
+      const approach = Math.min(t, 10 - t)
+      const machine = smooth(approach, 0.8, 1.55) - smooth(approach, 1.85, 2.6)
       const belt = smooth(t, 3.2, 4.3) - smooth(t, 5.7, 6.8)
       pivot.rotation.y = pi * (1 - towardBelt)
-      wrist.set(0, 1.95 - 0.72 * machine - 1.07 * belt, 1.28 + 0.6 * machine + 0.73 * belt)
+      wrist.set(0, 1.95 - 0.73 * machine - 1.03 * belt, 1.28 + 1.29 * machine + 0.73 * belt)
       const distance = wrist.length()
       const axis = Math.atan2(wrist.z, wrist.y)
       const angle = axis - Math.acos((1.77 ** 2 + distance ** 2 - 1.56 ** 2) / (2 * 1.77 * distance))
@@ -204,7 +224,17 @@ export function arm(p: Parent, x: number, z: number, transfer = false) {
     connect(lower, v(), elbow)
     connect(upper, elbow, wrist)
     connect(pipe, elbow.clone().add(v(0, 0.31, 0)), wrist.clone().add(v(0, 0.27, 0)))
-    fingers.forEach((f, i) => (f.position.x = (i ? 1 : -1) * (0.14 + 0.05 * Math.cos(a))))
+    const grip = Math.min(t, 10 - t)
+    const hold = T.MathUtils.smoothstep(grip, 1.55, 1.8) - T.MathUtils.smoothstep(grip, 4.4, 4.7)
+    if (part) {
+      // 松爪时工件留在夹具或带面上，闭门后隐藏，避免随地轨横移。
+      if (grip < 1.55) part.position.set(0, 0.66, 2.57)
+      else part.position.set(0, wrist.y - 0.56, wrist.z)
+      // 出料与来料在输送带处错开，带上的移动由车间实例接续。
+      part.scale.setScalar(grip >= 4.7 ? 0 : T.MathUtils.smoothstep(grip, 0, 0.09))
+    }
+    const gap = transfer ? 0.3 - 0.075 * hold : 0.14 + 0.05 * Math.cos(a)
+    fingers.forEach((f, i) => (f.position.x = (i ? 1 : -1) * gap))
   }
 }
 
@@ -236,7 +266,7 @@ export function sleeve(p: Parent) {
 export function slot(i: number) {
   return v(-6.44 + (i % 4) * 0.46, 1.33, 2.1 + Math.floor(i / 4) * 0.48)
 }
-export function humanoid(parent: Parent) {
+export function humanoid(parent: Parent, factory = false) {
   const g = group(parent, -5.13, 0, 1.53)
   for (const s of [-1, 1]) {
     box(g, dark, s * 0.26, 0.13, 0.08, 0.42, 0.26, 0.71, 0.08)
@@ -309,7 +339,8 @@ export function humanoid(parent: Parent) {
       .lerp(end, segment(7, 8))
     part.position.copy(pos)
     part.rotation.z = (pi / 2) * (1 - segment(4, 6))
-    part.visible = t < 8
+    if (factory) part.scale.setScalar(t < 8 ? 1 : 0)
+    else part.visible = t < 8
     head.rotation.y = (pos.x + 5.13) * 0.55
     head.rotation.x = 0.51
     const local = pos.sub(g.position)
