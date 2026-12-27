@@ -1,3 +1,4 @@
+import { rackLabels, scanner } from './overlays'
 import { review } from './compound'
 import * as T from 'three'
 import { cuttingTicks, type Part, type Pallet } from './production'
@@ -173,6 +174,8 @@ export function createView(
   const hall = assets.root
   scene.add(hall)
   const atlas = nameplates(scene)
+  const labels = rackLabels(scene, factory)
+  const sector = scanner(scene)
   const sun = new T.DirectionalLight(0xfff5e8, 2.24)
   sun.position.set(-46, 85, 50)
   const rim = new T.DirectionalLight(0x77bfff, 1.72)
@@ -209,6 +212,7 @@ export function createView(
     if (!(mesh instanceof T.InstancedMesh)) throw new Error('模型缺少实例组 ' + name)
     return mesh
   }
+  const boundaries = [instances('WestGallery'), instances('EastGallery'), instances('NorthWall')]
   const equipment = instances('Machines')
   const doors = [instances('DoorLeft'), instances('DoorRight')]
   const industrial = instances('Arms')
@@ -299,6 +303,24 @@ export function createView(
     shadows.setMatrixAt(m.index, matrix.compose(v(m.x, 0.19, m.z), rotation, v(11, 9, 1)))
   scene.add(shadows)
 
+  const contact = new T.InstancedMesh(
+    shadows.geometry,
+    shadows.material,
+    factory.dispatch.cars.length + packers.length + lines.length,
+  )
+  contact.frustumCulled = false
+  scene.add(contact)
+  const shadowSize = v()
+  function footprint(x: number, z: number, w: number, d: number, yaw = 0) {
+    contact.setMatrixAt(
+      contact.count++,
+      matrix
+        .makeRotationY(yaw)
+        .multiply(flat)
+        .scale(shadowSize.set(w, d, 1))
+        .setPosition(x, 0.196, z),
+    )
+  }
   const positions = new T.Float32BufferAttribute(new Float32Array(machines.length * 3), 3)
   const tint = new T.Float32BufferAttribute(new Float32Array(machines.length * 3), 3)
   const bulbs = new T.BufferGeometry()
@@ -344,9 +366,11 @@ export function createView(
     rings.instanceMatrix.needsUpdate = true
     tint.needsUpdate = positions.needsUpdate = true
   }
+  const tintActive = new T.Color(0x37ddff),
+    tintIdle = new T.Color(0x618ba2)
   const trackers = new T.InstancedMesh(
-    new T.RingGeometry(2.52, 2.88, 32),
-    new T.MeshBasicMaterial({ color: 0xffac35 }),
+    new T.RingGeometry(2.54, 2.62, 56),
+    new T.MeshBasicMaterial({ transparent: true, opacity: 0.82, depthWrite: false }),
     factory.dispatch.cars.length,
   )
   trackers.frustumCulled = false
@@ -529,11 +553,29 @@ export function createView(
     }
     pulse.instanceMatrix.needsUpdate = true
     moveStorage()
+    contact.count = 0
+    labels.visible = camera.zoom > 4
+    sector.visible = false
+    for (const store of factory.dispatch.stores)
+      footprint(store.origin.x + store.x, store.origin.z + store.z, 4.2, 5)
+    for (const l of lines)
+      footprint(l.x + factory.production.compound(l.index).x, l.z + review.laneZ, 3.45, 3.2)
     for (const mesh of tooling) mesh.visible = camera.zoom >= 3
     factory.dispatch.cars.forEach((car, i) => {
       const { x, z } = location(car)
       trackers.setMatrixAt(i, matrix.compose(v(x, 0.22, z), rotation, v(1, 1, 1)))
       const yaw = heading(car.position)
+      footprint(x, z, 8.5, 5.85, yaw)
+      trackers.setColorAt(
+        i,
+        car.yielding ? colors.amber : car.charging ? colors.green : car.task ? tintActive : tintIdle,
+      )
+      if (view.kind === 'car' && view.index === i && camera.zoom > 3) {
+        sector.visible = true
+        sector.material.uniforms.phase.value = 0.74 * Math.sin(t * 3.5)
+        sector.rotation.y = yaw
+        sector.position.set(x + 2.1 * Math.cos(yaw), 0.24, z - 2.1 * Math.sin(yaw))
+      }
       chassis.makeRotationY(yaw).scale(unit).setPosition(x, 0.16, z)
       vehicles.setMatrixAt(i, chassis)
       // 以累计行程计算轮轴相位，停车不空转，跨环路零点时也不反转。
@@ -567,6 +609,8 @@ export function createView(
     wheels.instanceMatrix.needsUpdate = deck.instanceMatrix.needsUpdate = true
     wheels.boundingSphere = deck.boundingSphere = null
     vehicles.instanceMatrix.needsUpdate = loads.instanceMatrix.needsUpdate = true
+    contact.instanceMatrix.needsUpdate = true
+    trackers.instanceColor!.needsUpdate = true
     trackers.instanceMatrix.needsUpdate = true
     assets.moveArms(t)
     assets.moveHumans(t)
@@ -782,6 +826,10 @@ export function createView(
     lastTime = time
     lastZoom = camera.zoom
     previousMatrix.copy(camera.matrixWorld)
+    // 手动绕到立面外侧时隐去镜头前的管廊，保留远侧轮廓。
+    boundaries[0].visible = camera.position.x > controls.target.x - 35
+    boundaries[1].visible = camera.position.x < controls.target.x + 35
+    boundaries[2].visible = camera.position.z > controls.target.z
     refreshLamps()
     animate(time)
     renderer.render(scene, camera)
@@ -803,6 +851,7 @@ export function createView(
     controls.dispose()
     disc.dispose()
     atlas.dispose()
+    labels.material.map?.dispose()
     release(scene)
     env.dispose()
     renderer.dispose()

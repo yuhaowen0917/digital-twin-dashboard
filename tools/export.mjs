@@ -1,3 +1,4 @@
+import { building } from './building.mjs'
 import { compoundAMR } from './compound.mjs'
 import { warehouse } from './warehouse.mjs'
 // 离线打包：同一套几何用于可编辑的单机文件和大屏专用的实例化车间。
@@ -363,5 +364,6 @@ for (const route of routes) {
   }
 }
 fixtures(populate)
+building(populate)
 populate('Deck', floor, [{ x: 0, z: 0 }])
 await save('factory', hall)
