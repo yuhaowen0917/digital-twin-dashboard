@@ -308,6 +308,19 @@ export function createView(
   )
   pieces.frustumCulled = false
   scene.add(pieces)
+  const scan = new T.InstancedMesh(
+    new T.PlaneGeometry(1.12, 0.72),
+    new T.MeshBasicMaterial({
+      color: 0x35fff1,
+      transparent: true,
+      opacity: 0.36,
+      side: T.DoubleSide,
+      depthWrite: false,
+    }),
+    packers.length,
+  )
+  scan.frustumCulled = false
+  scene.add(scan)
   const cutters = new T.InstancedMesh(
     new T.BoxGeometry(0.12, 0.94, 0.08),
     new T.MeshStandardMaterial({ color: 0xf7cd76, metalness: 0.45 }),
@@ -323,6 +336,7 @@ export function createView(
       pieces.setMatrixAt(pieces.count++, matrix.makeTranslation(x, y, z))
     }
     const flow = factory.production
+    scan.count = 0
     cutters.count = 0
     for (const m of machines) {
       const tool = flow.tools[m.index]
@@ -358,6 +372,15 @@ export function createView(
             const dest = packers[station]
             const u = Math.min(1, elapsed / 8)
             const feed = Math.min(1, Math.max(0, (elapsed - 8) / 4))
+            if (feed > 0.43 && feed < 0.84)
+              scan.setMatrixAt(
+                scan.count++,
+                matrix.makeTranslation(
+                  dest.x + 1.51,
+                  1.91,
+                  dest.z - 0.37 + 0.22 * Math.sin(flow.time * 8),
+                ),
+              )
             place(
               part,
               start + (dest.x + 1.51 - start) * u,
@@ -381,6 +404,7 @@ export function createView(
           target.z + conveyorDistance,
         )
     }
+    scan.instanceMatrix.needsUpdate = true
     pieces.boundingSphere = null
     pieces.instanceMatrix.needsUpdate = true
   }

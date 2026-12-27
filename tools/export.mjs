@@ -1,4 +1,5 @@
 // 离线打包：同一套几何用于可编辑的单机文件和大屏专用的实例化车间。
+import { fixtures } from './fixtures.mjs'
 import { mkdir, writeFile } from 'node:fs/promises'
 import * as T from 'three'
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js'
@@ -25,6 +26,7 @@ import {
   arms,
   packers,
   rowZ,
+  railDistance,
   roadPoint,
   processes,
   fleet,
@@ -189,10 +191,23 @@ for (const side of [-1, 1]) {
 for (const [i] of processes.entries()) {
   const z = rowZ(i)
   const belt = z + conveyorDistance
+  // 中央物料缓存区与两侧轨道分开，留出输送带连续通过的空间。
+  box(cell, 0x16695f, 0, 0.09, z + 1.8, 4.7, 0.04, 7.4)
   for (const side of [-1, 1]) {
-    box(cell, 0x1c3045, side * 20.6, 0.096, z, 35.8, 0.06, 5.2)
-    box(cell, yellow, side * 20.6, 0.14, z + 2.58, 35.8, 0.025, 0.1)
+    box(cell, yellow, side * 2.34, 0.12, z + 1.8, 0.09, 0.035, 7.4)
+    for (let j = 0; j < 2; j++) {
+      const x = side * 1.08,
+        center = z + 0.1 + j * 2.15
+      box(cell, dark, x, 0.27, center, 1.85, 0.32, 1.8)
+      box(cell, steel, x, 0.45, center, 1.78, 0.07, 1.72)
+      for (const dx of [-0.4, 0.4])
+        for (const dz of [-0.4, 0.4]) {
+          cyl(cell, 0xb3c6db, x + dx, 0.7, center + dz, 0.32, 0.43)
+          cyl(cell, dark, x + dx, 0.92, center + dz, 0.16, 0.02)
+        }
+    }
   }
+  for (let j = 0; j < 6; j++) box(cell, white, -1.75 + j * 0.7, 0.13, z + 4.55, 0.33, 0.03, 1.18)
   box(cell, dark, 0, 0.82, belt, 79.6, 0.55, 1.32)
   box(cell, steel, 0, 1.12, belt, 79.6, 0.09, 1.1)
   box(cell, cyan, 0, 1.09, belt + 0.67, 79.6, 0.07, 0.068)
@@ -214,6 +229,30 @@ for (const s of [-1, 1]) {
   box(rail, yellow, 0, 0.15, s * 0.7, railLength, 0.03, 0.06)
 }
 populate('LinearRails', rail, arms)
+
+// 每条地轨连同三台机床形成一个加工岛。侧护栏止于输送带前，避免截断横向物流。
+const island = new T.Group()
+const half = (arms[0].right - arms[0].left) / 2 + 2.87
+const center = 0.42
+const rear = -railDistance - 2.05
+const front = conveyorDistance - railDistance - 0.87
+box(island, 0x1c5259, center, 0.089, (rear + front) / 2, half * 2, 0.025, front - rear)
+box(island, 0x23394b, center, 0.11, -railDistance, half * 2 - 0.28, 0.03, 3.85)
+for (const side of [-1, 1]) {
+  const edge = center + side * half
+  box(island, yellow, edge, 0.12, (front + rear) / 2, 0.075, 0.032, front - rear)
+  box(island, yellow, center, 0.12, side > 0 ? front : rear, half * 2, 0.032, 0.08)
+  for (const z of [-2.6, -0.65, 1.3]) {
+    box(island, yellow, edge, 1.01, z, 0.105, 1.86, 0.105)
+    box(island, black, edge, 0.22, z, 0.24, 0.27, 0.24)
+    box(island, black, edge, 1.97, z, 0.13, 0.08, 0.13)
+  }
+  for (let j = 0; j < 9; j++)
+    box(island, black, edge, 0.33 + j * 0.19, -0.65, 0.035, j % 4 === 0 ? 0.07 : 0.022, 3.9)
+  for (let j = 1; j < 20; j++) box(island, black, edge, 1.09, -2.6 + j * 0.195, 0.025, 1.52, 0.025)
+}
+populate('MachiningIslands', island, arms)
+
 const station = new T.Group()
 box(station, dark, 0, 0.8, 1.9, 5.5, 1.6, 2.35)
 box(station, orange, 0, 1.4, 3.09, 5.48, 0.16, 0.08)
@@ -247,5 +286,10 @@ for (const route of routes) {
   for (let x = -80; x <= 80; x += 4) box(floor, white, x, 0.09, z + 3, 1.65, 0.045, 0.12)
   box(floor, 0x17768f, 0, 0.105, z + 6, 7, 0.06, 4.2)
 }
+for (const x of [-87.6, 0, 87.6]) {
+  for (const side of [-1, 1]) box(floor, yellow, x + side * 1.08, 0.083, 0, 0.084, 0.04, 154)
+  for (let z = -74; z <= 74; z += 2.5) box(floor, white, x, 0.081, z, 0.12, 0.03, 1.32)
+}
+fixtures(populate)
 populate('Deck', floor, [{ x: 0, z: 0 }])
 await save('factory', hall)
